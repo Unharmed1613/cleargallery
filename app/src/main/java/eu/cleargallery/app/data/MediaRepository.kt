@@ -38,8 +38,19 @@ import kotlinx.coroutines.withContext
 /**
  * What has been read from the library, in no particular order. While [complete] is false, [items]
  * may lack any number of them: nothing may be concluded from an item not being there.
+ *
+ * [version] is MediaStore's version the items were read under, null if unknown. [full] says that the
+ * app might read the whole library, otherwise [complete] only covers the photos that were selected.
  */
-data class MediaList(val items: List<MediaItem>, val complete: Boolean)
+data class MediaList(
+    val items: List<MediaItem>,
+    val complete: Boolean,
+    val version: String? = null,
+    val full: Boolean = false,
+)
+
+/** What a list is read under. */
+internal data class ReadState(val version: String? = null, val full: Boolean = false)
 
 data class TrashedItem(val item: MediaItem, val expiresAtS: Long)
 
@@ -83,10 +94,12 @@ private const val NO_DATE_TAKEN = "(${FileColumns.DATE_TAKEN} IS NULL OR ${FileC
  *
  * [grant] stands for what the app may read at the moment: a new value forces a new read. Null means
  * that it can change without the value doing so (the user picks other photos), so every [refresh] reads.
+ * [fullAccess] tells whether the app may read the whole library.
  */
 class MediaRepository(
     context: Context,
     private val scope: CoroutineScope,
+    private val fullAccess: () -> Boolean,
     private val grant: () -> Any?,
 ) {
     private val context = context.applicationContext
@@ -151,7 +164,7 @@ class MediaRepository(
 
     private suspend fun load() {
         try {
-            publishLibrary(_items, ::queryItems)
+            publishLibrary(_items, ::readState, ::queryItems)
         } catch (e: Exception) {
             // A replaced read ends here too: it must neither log nor touch what the newer one covers.
             currentCoroutineContext().ensureActive()
@@ -159,6 +172,16 @@ class MediaRepository(
             covered = null
         }
     }
+
+    private fun readState() = ReadState(
+        version = try {
+            MediaStore.getVersion(context)
+        } catch (e: Exception) {
+            Log.w(TAG, "Reading the library version failed", e)
+            null
+        },
+        full = fullAccess(),
+    )
 
     private fun readStamp(granted: Any?): LibraryStamp? = try {
         LibraryStamp(
@@ -314,7 +337,23 @@ internal fun newestOf(dated: List<MediaItem>, undated: List<MediaItem>, limit: I
  * Reads the library into [state]. While there is nothing to show yet, the newest items come first.
  * A failing [query] leaves [state] as it was.
  */
-internal suspend fun publishLibrary(state: MutableStateFlow<MediaList?>, query: suspend (limit: Int?) -> List<MediaItem>) {
-    if (state.value == null) state.value = MediaList(query(FIRST_ITEMS), complete = false)
-    state.value = MediaList(query(null), complete = true)
+internal suspend fun publishLibrary(
+    state: MutableStateFlow<MediaList?>,
+    readState: () -> ReadState = { ReadState() },
+    query: suspend (limit: Int?) -> List<MediaItem>,
+) {
+    suspend fun read(limit: Int?): MediaList {
+        val before = readState()
+        val items = query(limit)
+        val after = readState()
+        // Only what held for the whole read counts for the list.
+        return MediaList(
+            items,
+            complete = limit == null,
+            version = before.version.takeIf { it == after.version },
+            full = before.full && after.full,
+        )
+    }
+    if (state.value == null) state.value = read(FIRST_ITEMS)
+    state.value = read(null)
 }

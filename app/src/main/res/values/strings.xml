@@ -8,6 +8,7 @@
 
     <string name="tab_timeline">Timeline</string>
     <string name="tab_folders">Folders</string>
+    <string name="tab_favorites">Favorites</string>
     <string name="menu">Menu</string>
     <string name="back">Back</string>
     <string name="close">Close</string>
@@ -27,6 +28,7 @@
     <string name="timeline_empty">There are no photos or videos yet.</string>
     <string name="folders_empty">There are no folders yet.</string>
     <string name="folder_empty">This folder is empty.</string>
+    <string name="favorites_empty">There are no favorites yet.</string>
     <string name="internal_storage">Internal storage</string>
     <string name="partial_text">You have shared only some of your photos.</string>
     <string name="partial_more">Allow more</string>

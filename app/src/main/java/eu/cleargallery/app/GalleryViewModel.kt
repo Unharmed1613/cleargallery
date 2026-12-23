@@ -31,16 +31,19 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** Which items a grid shows. */
 sealed interface Source {
     data object All : Source
     data class InFolder(val volume: String, val relativePath: String) : Source
+    data object Favorites : Source
 }
 
 /** The areas of the bottom bar. */
-enum class Tab { TIMELINE, FOLDERS }
+enum class Tab { TIMELINE, FOLDERS, FAVORITES }
 
 /** A timeline and what it was made of. [complete] is false while the library is still being read. */
 data class GridModel(
@@ -68,6 +71,7 @@ private fun now(): Calendar = ZoneId.systemDefault().let { Calendar(LocalDate.no
 
 class GalleryViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     private val media = (application as ClearGalleryApp).media
+    private val favorites = (application as ClearGalleryApp).favorites
 
     val thumbnails = Thumbnails(application.contentResolver, (Runtime.getRuntime().maxMemory() / 8).toInt())
 
@@ -96,6 +100,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     var folderPosition = GridPosition()
         private set
     val foldersState = LazyGridState()
+    val favoritesPosition = GridPosition()
 
     val timeline: StateFlow<GridModel?> = models(media.items.map { list ->
         list?.let { Triple(Source.All, it.items, it.complete) }
@@ -116,6 +121,20 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         val items = list.folders.find { it.volume == open.volume && it.relativePath == open.relativePath }?.items
         Triple(open, items.orEmpty(), list.complete)
     })
+
+    // The marks and the list they belong to, so that the area never mixes two reads.
+    private val marked = favorites.marked.shareIn(viewModelScope, SharingStarted.Lazily, replay = 1)
+
+    /** The numbers of the marked items, for the hearts on the tiles. */
+    val favoriteIds: StateFlow<Set<Long>> = marked
+        .map { it.ids }
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptySet())
+
+    val favoriteTimeline: StateFlow<GridModel?> = models(
+        marked
+            .map { Triple(Source.Favorites, it.list.items.filter { item -> item.id in it.ids }, it.list.complete) }
+            .flowOn(Dispatchers.Default),
+    )
 
     private fun models(
         input: Flow<Triple<Source, List<MediaItem>, Boolean>?>,
@@ -156,6 +175,10 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
 
     fun selectTab(tab: Tab) {
         saved[TAB] = tab.name
+    }
+
+    fun setFavorite(items: List<MediaItem>, on: Boolean) {
+        viewModelScope.launch { favorites.set(items, on) }
     }
 
     fun openFolder(folder: Source.InFolder) {

@@ -6,6 +6,7 @@
 
     <string name="tab_timeline">Zeitachse</string>
     <string name="tab_folders">Ordner</string>
+    <string name="tab_favorites">Favoriten</string>
     <string name="menu">Menü</string>
     <string name="back">Zurück</string>
     <string name="close">Schließen</string>
@@ -25,6 +26,7 @@
     <string name="timeline_empty">Noch gibt es keine Fotos oder Videos.</string>
     <string name="folders_empty">Noch gibt es keine Ordner.</string>
     <string name="folder_empty">Dieser Ordner ist leer.</string>
+    <string name="favorites_empty">Noch gibt es keine Favoriten.</string>
     <string name="internal_storage">Interner Speicher</string>
     <string name="partial_text">Du hast nur einen Teil deiner Fotos freigegeben.</string>
     <string name="partial_more">Mehr erlauben</string>

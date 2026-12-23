@@ -78,11 +78,13 @@ private const val SOURCE_CODE = "https://github.com/Unharmed1613/cleargallery"
 private val Tab.title get() = when (this) {
     Tab.TIMELINE -> R.string.tab_timeline
     Tab.FOLDERS -> R.string.tab_folders
+    Tab.FAVORITES -> R.string.tab_favorites
 }
 
 private val Tab.icon get() = when (this) {
     Tab.TIMELINE -> R.drawable.ic_photo
     Tab.FOLDERS -> R.drawable.ic_folder
+    Tab.FAVORITES -> R.drawable.ic_heart
 }
 
 /** Everything behind the permission: the areas of the bottom bar with the bar above them. */
@@ -116,6 +118,7 @@ fun HomeScreen(model: GalleryViewModel, access: Access, onOpen: (MediaItem) -> U
                     when {
                         openFolder != null -> FolderGrid(model, openFolder, columns, onOpen)
                         tab == Tab.FOLDERS -> Folders(model)
+                        tab == Tab.FAVORITES -> FavoritesGrid(model, columns, onOpen)
                         else -> TimelineGrid(model, columns, onOpen)
                     }
                 }
@@ -151,6 +154,12 @@ private fun FolderGrid(
 }
 
 @Composable
+private fun FavoritesGrid(model: GalleryViewModel, columns: Int, onOpen: (MediaItem) -> Unit) {
+    val grid by model.favoriteTimeline.collectAsStateWithLifecycle()
+    Grid(model, grid, columns, model.favoritesPosition, R.string.favorites_empty, onOpen)
+}
+
+@Composable
 private fun Grid(
     model: GalleryViewModel,
     grid: GridModel?,
@@ -160,6 +169,7 @@ private fun Grid(
     onOpen: (MediaItem) -> Unit,
 ) {
     val calendar by model.calendar.collectAsStateWithLifecycle()
+    val favorites by model.favoriteIds.collectAsStateWithLifecycle()
     when {
         grid == null || grid.timeline.items.isEmpty() && !grid.complete -> Loading()
         grid.timeline.items.isEmpty() -> Empty(emptyText)
@@ -172,7 +182,7 @@ private fun Grid(
                 timeline = grid.timeline,
                 columns = grid.columns,
                 listState = position.list,
-                favorites = emptySet(),
+                favorites = favorites,
                 today = calendar.today,
                 zone = grid.zone,
                 onOpen = onOpen,

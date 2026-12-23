@@ -117,6 +117,25 @@ class MediaRepositoryTest {
         assertNull(empty.value)
     }
 
+    @Test fun aListSaysWhichVersionAndAccessItWasReadWith() = runTest {
+        val state = MutableStateFlow<MediaList?>(null)
+        val seen = mutableListOf<MediaList?>()
+
+        publishLibrary(state, { ReadState("v1", full = true) }) { limit -> all.also { seen += state.value } }
+
+        assertEquals(MediaList(all, complete = false, version = "v1", full = true), seen[1])
+        assertEquals(MediaList(all, complete = true, version = "v1", full = true), state.value)
+    }
+
+    @Test fun whatChangesDuringAReadDoesNotCountForIt() = runTest {
+        val state = MutableStateFlow<MediaList?>(MediaList(few, complete = true))
+        var now = ReadState("v1", full = true)
+
+        publishLibrary(state, { now }) { all.also { now = ReadState("v2", full = false) } }
+
+        assertEquals(MediaList(all, complete = true, version = null, full = false), state.value)
+    }
+
     @Test fun aRecentUndatedItemIsAmongTheNewestOfOlderDatedOnes() {
         // Each list as its query returns it: the dated by date taken, the undated by modification date.
         val dated = listOf(item(1, 3_000), item(2, 2_000), item(3, 1_000))
