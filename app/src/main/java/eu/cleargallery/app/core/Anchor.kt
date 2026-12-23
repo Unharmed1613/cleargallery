@@ -19,6 +19,13 @@ fun anchorAt(timeline: Timeline, row: Int, offset: Int): Anchor? {
     return Anchor(item.takenAt, item.id, onHeader, offset)
 }
 
+/**
+ * Whether a list that was moved to [movedTo] still stands there. At its end it may have stopped
+ * short of that place; scrolling there by hand cannot lead past it.
+ */
+fun stillWhereMoved(at: Place, movedTo: Place, atEnd: Boolean): Boolean =
+    at == movedTo || atEnd && (at.row < movedTo.row || at.row == movedTo.row && at.offset < movedTo.offset)
+
 /** Where [anchor] is now. If its item is gone, the item that took its place stands in. */
 fun placeOf(timeline: Timeline, anchor: Anchor?): Place {
     if (anchor == null || timeline.items.isEmpty()) return Place(0, 0)

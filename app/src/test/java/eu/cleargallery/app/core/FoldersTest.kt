@@ -1,6 +1,7 @@
 package eu.cleargallery.app.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class FoldersTest {
@@ -30,5 +31,12 @@ class FoldersTest {
 
     @Test fun noItemsGiveNoFolders() {
         assertEquals(emptyList<Folder>(), foldersOf(emptyList()))
+    }
+
+    // The flow that holds them compares old and new on the main thread, which must not walk the items.
+    @Test fun aFolderIsOnlyEqualToItself() {
+        val items = listOf(item(1, 1_000))
+
+        assertNotEquals(foldersOf(items).single(), foldersOf(items).single())
     }
 }

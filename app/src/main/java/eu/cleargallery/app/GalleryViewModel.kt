@@ -16,6 +16,7 @@ import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.foldersOf
+import eu.cleargallery.app.core.namesByVolume
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.ui.GridPosition
 import java.time.LocalDate
@@ -50,7 +51,11 @@ data class GridModel(
     val complete: Boolean,
 )
 
-data class FolderList(val folders: List<Folder>, val complete: Boolean)
+/**
+ * The folders with the card names of their volumes, see [namesByVolume]. Not a data class: the flow
+ * compares on the main thread.
+ */
+class FolderList(val folders: List<Folder>, val cardNames: Map<String, String?>, val complete: Boolean)
 
 /** What decides which day a date belongs to and what that day is called. */
 data class Calendar(val today: LocalDate, val zone: ZoneId)
@@ -97,7 +102,12 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     })
 
     val folders: StateFlow<FolderList?> = media.items
-        .map { list -> list?.let { FolderList(foldersOf(it.items), it.complete) } }
+        .map { list ->
+            list?.let {
+                val folders = foldersOf(it.items)
+                FolderList(folders, namesByVolume(folders, ::cardName), it.complete)
+            }
+        }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
@@ -164,8 +174,11 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         _folder.value = folder
     }
 
-    /** The name Android gives the card or drive with this volume, null for the internal storage. */
-    fun cardName(volume: String): String? {
+    /**
+     * The name Android gives the card or drive with this volume, null for the internal storage.
+     * Asks the system, so not for the main thread.
+     */
+    private fun cardName(volume: String): String? {
         val context = getApplication<Application>()
         val storage = context.getSystemService(StorageManager::class.java)
         val card = storage.storageVolumes.find { !it.isPrimary && it.mediaStoreVolumeName == volume }

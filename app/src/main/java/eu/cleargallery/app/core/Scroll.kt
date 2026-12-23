@@ -18,7 +18,9 @@ fun fractionAt(firstRow: Int, lastFirstRow: Int): Float =
     if (lastFirstRow <= 0) 0f else (firstRow.toFloat() / lastFirstRow).coerceIn(0f, 1f)
 
 /** Where the month before or after the one at [row] begins, null if there is none. */
-fun monthStepRow(timeline: Timeline, row: Int, newer: Boolean): Int? {
+fun monthStepRow(timeline: Timeline, row: Int, newer: Boolean, atEnd: Boolean = false): Int? {
+    // At the end the list cannot bring an older heading to the top, so the step would not be one.
+    if (!newer && atEnd) return null
     val month = timeline.monthAt(row) ?: return null
     val current = timeline.months.indexOfFirst { it.month == month }
     // The list runs from new to old.

@@ -70,6 +70,7 @@ import eu.cleargallery.app.Source
 import eu.cleargallery.app.Tab
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.columnsFor
+import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.ui.theme.LocalClearColors
 
 private const val SOURCE_CODE = "https://github.com/Unharmed1613/cleargallery"
@@ -100,12 +101,7 @@ fun HomeScreen(model: GalleryViewModel, access: Access, onOpen: (MediaItem) -> U
         containerColor = colors.page,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            val title = if (openFolder == null) {
-                stringResource(tab.title)
-            } else {
-                val card = remember(openFolder.volume) { model.cardName(openFolder.volume) }
-                folderTitle(openFolder.relativePath, card).name
-            }
+            val title = if (openFolder == null) stringResource(tab.title) else openFolderTitle(model, openFolder)
             TopBar(title, onBack = if (openFolder == null) null else model::closeFolder)
         },
         bottomBar = { BottomBar(tab, model::selectTab) },
@@ -118,9 +114,9 @@ fun HomeScreen(model: GalleryViewModel, access: Access, onOpen: (MediaItem) -> U
 
                 CompositionLocalProvider(LocalThumbnails provides model.thumbnails) {
                     when {
-                        openFolder != null -> FolderGrid(model, openFolder, onOpen)
+                        openFolder != null -> FolderGrid(model, openFolder, columns, onOpen)
                         tab == Tab.FOLDERS -> Folders(model)
-                        else -> TimelineGrid(model, onOpen)
+                        else -> TimelineGrid(model, columns, onOpen)
                     }
                 }
             }
@@ -129,22 +125,36 @@ fun HomeScreen(model: GalleryViewModel, access: Access, onOpen: (MediaItem) -> U
 }
 
 @Composable
-private fun TimelineGrid(model: GalleryViewModel, onOpen: (MediaItem) -> Unit) {
-    val grid by model.timeline.collectAsStateWithLifecycle()
-    Grid(model, grid, model.timelinePosition, R.string.timeline_empty, onOpen)
+private fun openFolderTitle(model: GalleryViewModel, folder: Source.InFolder): String {
+    val list by model.folders.collectAsStateWithLifecycle()
+    // Until the folders are read, the card is not known either.
+    val cards = list?.cardNames ?: return folderName(folder.relativePath).orEmpty()
+    return folderTitle(folder.relativePath, cards[folder.volume]).name
 }
 
 @Composable
-private fun FolderGrid(model: GalleryViewModel, folder: Source.InFolder, onOpen: (MediaItem) -> Unit) {
+private fun TimelineGrid(model: GalleryViewModel, columns: Int, onOpen: (MediaItem) -> Unit) {
+    val grid by model.timeline.collectAsStateWithLifecycle()
+    Grid(model, grid, columns, model.timelinePosition, R.string.timeline_empty, onOpen)
+}
+
+@Composable
+private fun FolderGrid(
+    model: GalleryViewModel,
+    folder: Source.InFolder,
+    columns: Int,
+    onOpen: (MediaItem) -> Unit,
+) {
     val grid by model.folderTimeline.collectAsStateWithLifecycle()
     // Until the folder that was just opened is ready, the one before is still there.
-    Grid(model, grid?.takeIf { it.source == folder }, model.folderPosition, R.string.folder_empty, onOpen)
+    Grid(model, grid?.takeIf { it.source == folder }, columns, model.folderPosition, R.string.folder_empty, onOpen)
 }
 
 @Composable
 private fun Grid(
     model: GalleryViewModel,
     grid: GridModel?,
+    columns: Int,
     position: GridPosition,
     emptyText: Int,
     onOpen: (MediaItem) -> Unit,
@@ -153,6 +163,9 @@ private fun Grid(
     when {
         grid == null || grid.timeline.items.isEmpty() && !grid.complete -> Loading()
         grid.timeline.items.isEmpty() -> Empty(emptyText)
+        // Just turned, the timeline is still cut for the old width. Laid out, it could end up
+        // shorter than the place the list is at, and that place would be lost.
+        grid.columns != columns -> Unit
         else -> {
             Snapshot.withoutReadObservation { position.follow(grid) }
             MediaGrid(
@@ -175,7 +188,7 @@ private fun Folders(model: GalleryViewModel) {
     when {
         folders == null || folders.isEmpty() && list?.complete == false -> Loading()
         folders.isEmpty() -> Empty(R.string.folders_empty)
-        else -> FoldersScreen(folders, model.foldersState, model::cardName) {
+        else -> FoldersScreen(folders, model.foldersState, list?.cardNames.orEmpty()) {
             model.openFolder(Source.InFolder(it.volume, it.relativePath))
         }
     }

@@ -71,4 +71,21 @@ class AnchorTest {
         val new = timeline(items.filter { it.id > 5 })
         assertEquals(new.rows.lastIndex, placeOf(new, anchor).row)
     }
+
+    @Test fun aListThatWasNotScrolledStillStandsWhereItWasMoved() {
+        assertEquals(true, stillWhereMoved(at = Place(8, 0), movedTo = Place(8, 0), atEnd = false))
+        assertEquals(false, stillWhereMoved(at = Place(7, 0), movedTo = Place(8, 0), atEnd = false))
+        assertEquals(false, stillWhereMoved(at = Place(8, 5), movedTo = Place(8, 0), atEnd = false))
+    }
+
+    // Near the end the list cannot bring the row to the top and stops short of it.
+    @Test fun aListThatStoppedShortAtItsEndStillStandsWhereItWasMoved() {
+        assertEquals(true, stillWhereMoved(at = Place(5, 40), movedTo = Place(8, 0), atEnd = true))
+        assertEquals(true, stillWhereMoved(at = Place(8, 0), movedTo = Place(8, 30), atEnd = true))
+    }
+
+    @Test fun aListScrolledToItsEndByHandIsSomewhereElse() {
+        assertEquals(false, stillWhereMoved(at = Place(9, 0), movedTo = Place(8, 0), atEnd = true))
+        assertEquals(false, stillWhereMoved(at = Place(8, 30), movedTo = Place(8, 0), atEnd = true))
+    }
 }

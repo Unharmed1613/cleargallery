@@ -53,4 +53,10 @@ class ScrollTest {
         assertNull(monthStepRow(empty, 0, newer = true))
         assertNull(monthStepRow(empty, 0, newer = false))
     }
+
+    @Test fun atTheEndThereIsNoWayToAnOlderMonth() {
+        // The list cannot bring the older heading to the top, so asking again would change nothing.
+        assertNull(monthStepRow(timeline, row = 3, newer = false, atEnd = true))
+        assertEquals(0, monthStepRow(timeline, row = 3, newer = true, atEnd = true))
+    }
 }

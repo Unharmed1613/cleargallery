@@ -60,7 +60,7 @@ fun folderTitle(relativePath: String, card: String?): FolderTitle {
 fun FoldersScreen(
     folders: List<Folder>,
     state: LazyGridState,
-    cardName: (volume: String) -> String?,
+    cardNames: Map<String, String?>,
     onOpen: (Folder) -> Unit,
 ) {
     // The grid keeps the folder in view by its key. At the very top it shall stay at the top instead.
@@ -80,8 +80,7 @@ fun FoldersScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(folders, key = { "${it.volume}:${it.relativePath}" }) { folder ->
-            val card = remember(folder.volume) { cardName(folder.volume) }
-            FolderTile(folder, folderTitle(folder.relativePath, card), onOpen)
+            FolderTile(folder, folderTitle(folder.relativePath, cardNames[folder.volume]), onOpen)
         }
     }
 }

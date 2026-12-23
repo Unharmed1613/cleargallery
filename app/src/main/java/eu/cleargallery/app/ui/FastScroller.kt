@@ -127,7 +127,8 @@ fun FastScroller(timeline: Timeline, listState: LazyListState, onDrag: () -> Uni
             val previous = stringResource(R.string.previous_month)
             val label = stringResource(R.string.scroller)
             fun step(newer: Boolean): Boolean {
-                val row = monthStepRow(current, listState.firstVisibleItemIndex, newer) ?: return false
+                val atEnd = !listState.canScrollForward
+                val row = monthStepRow(current, listState.firstVisibleItemIndex, newer, atEnd) ?: return false
                 listState.requestScrollToItem(row)
                 return true
             }
