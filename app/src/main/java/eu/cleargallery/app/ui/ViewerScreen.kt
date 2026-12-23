@@ -140,8 +140,8 @@ class ViewerPosition(
     private var broughtUp: Pair<ItemKey, Long>? = null
 
     /**
-     * Whether the open picture has only just taken the place of one that is gone. A tap on Delete is then
-     * still meant for the one before: nobody reacts to a new picture that fast.
+     * Whether the open picture has only just taken the place of one that is gone. A tap on Delete, or
+     * one that moves it away, is then still meant for the one before: nobody reacts to a new picture that fast.
      */
     fun isTooSoonToDelete(): Boolean =
         broughtUp?.let { (key, at) -> key == current?.itemKey && clock() - at < DOUBLE_TAP_MS } ?: false
@@ -342,13 +342,18 @@ private fun Viewer(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = 8.dp, end = 12.dp),
                 )
-                if (item.kind == Kind.PHOTO) {
-                    OverflowMenu {
-                        position.current?.let { open ->
-                            model.withItem(open, position.version) { if (it.kind == Kind.PHOTO) context.useAs(it) }
-                        }
+                val useAs: () -> Unit = {
+                    position.current?.let { open ->
+                        model.withItem(open, position.version) { if (it.kind == Kind.PHOTO) context.useAs(it) }
                     }
                 }
+                OverflowMenu(
+                    onToAlbum = {
+                        model.video.pause()
+                        position.current?.let { model.chooseAlbum(it, position.version) }
+                    },
+                    onUseAs = useAs.takeIf { item.kind == Kind.PHOTO },
+                )
             }
             val marked by model.favoriteIds.collectAsStateWithLifecycle()
             val favorite = item.id in marked
@@ -414,20 +419,29 @@ private fun Viewer(
     }
 }
 
-/** What is needed less often than the actions in the bottom bar. */
+/** What is needed less often than the actions in the bottom bar. [onUseAs] is null for a video. */
 @Composable
-private fun OverflowMenu(onUseAs: () -> Unit) {
+private fun OverflowMenu(onToAlbum: () -> Unit, onUseAs: (() -> Unit)?) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { BarImage(R.drawable.ic_more, stringResource(R.string.menu)) }
         DropdownMenu(open, onDismissRequest = { open = false }) {
             DropdownMenuItem(
-                text = { Text(stringResource(R.string.use_as)) },
+                text = { Text(stringResource(R.string.to_album)) },
                 onClick = {
                     open = false
-                    onUseAs()
+                    onToAlbum()
                 },
             )
+            if (onUseAs != null) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.use_as)) },
+                    onClick = {
+                        open = false
+                        onUseAs()
+                    },
+                )
+            }
         }
     }
 }

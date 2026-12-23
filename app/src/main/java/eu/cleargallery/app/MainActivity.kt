@@ -11,8 +11,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.cleargallery.app.ui.Access
 import eu.cleargallery.app.ui.AccessScreen
+import eu.cleargallery.app.ui.AlbumSheet
+import eu.cleargallery.app.ui.ChangeRequests
 import eu.cleargallery.app.ui.HomeScreen
 import eu.cleargallery.app.ui.MediaAccessOffer
+import eu.cleargallery.app.ui.ProgressDialog
 import eu.cleargallery.app.ui.TrashRequests
 import eu.cleargallery.app.ui.ViewerScreen
 import eu.cleargallery.app.ui.mediaAccess
@@ -22,12 +25,14 @@ class MainActivity : ComponentActivity() {
     private var access by mutableStateOf(Access.NONE)
     private val gallery: GalleryViewModel by viewModels()
     private lateinit var trash: TrashRequests
+    private lateinit var changes: ChangeRequests
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         access = mediaAccess(this)
         trash = TrashRequests(this)
+        changes = ChangeRequests(this, trash)
         setContent {
             ClearGalleryTheme {
                 if (access == Access.NONE) {
@@ -35,6 +40,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     val viewed by gallery.viewedId.collectAsStateWithLifecycle()
                     if (viewed == null) HomeScreen(gallery, access, trash) else ViewerScreen(gallery, trash)
+                    AlbumSheet(gallery, changes)
+                    ProgressDialog(gallery)
                     MediaAccessOffer(gallery)
                 }
             }

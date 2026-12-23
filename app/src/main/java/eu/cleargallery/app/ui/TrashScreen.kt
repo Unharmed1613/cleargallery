@@ -195,7 +195,7 @@ fun MessageHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
     }
 }
 
-/** Offers, once, to let Android delete without asking each time. */
+/** Offers, once, to let Android delete, move and rename without asking each time. */
 @Composable
 fun MediaAccessOffer(model: GalleryViewModel) {
     val open by model.mediaOffer.collectAsStateWithLifecycle()

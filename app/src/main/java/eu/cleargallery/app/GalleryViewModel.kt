@@ -22,8 +22,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import eu.cleargallery.app.core.Folder
+import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.MoveLimit
 import eu.cleargallery.app.core.Picked
+import eu.cleargallery.app.core.Placement
 import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.daysLeft
@@ -31,12 +34,16 @@ import eu.cleargallery.app.core.deselectMoved
 import eu.cleargallery.app.core.foldersOf
 import eu.cleargallery.app.core.itemsWith
 import eu.cleargallery.app.core.key
+import eu.cleargallery.app.core.moveLimit
 import eu.cleargallery.app.core.namesByVolume
+import eu.cleargallery.app.core.newAlbum
+import eu.cleargallery.app.core.targets
 import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Hints
 import eu.cleargallery.app.data.MediaList
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.data.TrashedItem
+import eu.cleargallery.app.ui.ChangeAccess
 import eu.cleargallery.app.ui.GridPosition
 import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.VideoPlayback
@@ -45,6 +52,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +61,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
@@ -95,6 +105,19 @@ class FolderList(
     val complete: Boolean,
     val version: String?,
 )
+
+/**
+ * What the album sheet offers for [items]: the [targets] they can go to, or the [limit] that keeps
+ * them from being moved. Not a data class, as [FolderList].
+ */
+class AlbumChoice(val items: List<MediaItem>, private val list: FolderList) {
+    val limit: MoveLimit? = moveLimit(items)
+    val targets: List<Folder> = targets(list.folders, items, Placement.MOVE)
+    val cardNames: Map<String, String?> get() = list.cardNames
+
+    /** The folder for the album [name], see [newAlbum]. */
+    fun folderFor(name: String): FolderKey = newAlbum(name, items, list.folders)
+}
 
 /** The trash as read, and MediaStore's version it was read under, null if unknown. */
 private class TrashRead(val items: Result<List<TrashedItem>>, val version: String?)
@@ -407,7 +430,10 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         messenger = messenger,
         gate = gate,
         deselect = ::deselect,
-        clearSelection = ::clearSelection,
+        clearSelection = {
+            clearSelection()
+            closeAlbums()
+        },
         removed = { items, version ->
             viewer?.onDeleted(items)
             media.remove(items, version)
@@ -417,6 +443,74 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             if (trashOpen.value) loadTrash()
         },
     )
+
+    private val changer = ChangeHolder(
+        scope = viewModelScope,
+        messenger = messenger,
+        gate = gate,
+        deselect = ::deselect,
+        changed = media::refresh,
+    )
+
+    /** How far a running change is, see [ChangeHolder.progress]. */
+    val progress: StateFlow<Progress?> get() = changer.progress
+
+    fun cancelChange() = changer.cancel()
+
+    /** The items the open album sheet is about. Here, so that the sheet outlives turning the phone. */
+    private val choosing = MutableStateFlow<Picked?>(null)
+
+    /** What the album sheet shows, null while it is closed. The folders are only looked at while it is open. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val albumChoice: StateFlow<AlbumChoice?> = choosing
+        .flatMapLatest { chosen ->
+            if (chosen == null) return@flatMapLatest flowOf(null)
+            folders.map { list ->
+                val ids = chosen.idsFor(list?.version)
+                val items = list?.folders.orEmpty().flatMap { folder -> folder.items.filter { it.id in ids } }
+                if (list == null || items.isEmpty()) null else AlbumChoice(items, list)
+            }
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    /** Opens the album sheet for the selected items. */
+    fun chooseAlbum() = chooseAlbum(picked)
+
+    /** Opens the album sheet for the item the single view shows. */
+    fun chooseAlbum(shown: MediaItem, version: String?) {
+        if (viewer?.isTooSoonToDelete() == true) return
+        chooseAlbum(Picked(setOf(shown.id), version))
+    }
+
+    private fun chooseAlbum(chosen: Picked) {
+        if (media.items.value?.version != chosen.version) return trasher.libraryChanged()
+        choosing.value = chosen
+    }
+
+    fun closeAlbums() {
+        choosing.value = null
+    }
+
+    /** Moves the items of the album sheet to the folder [to] and closes the sheet. */
+    fun moveTo(to: FolderKey, access: ChangeAccess) {
+        val chosen = choosing.value ?: return
+        closeAlbums()
+        move(chosen, to, access)
+    }
+
+    /** Moves the items of the album sheet to the album [name], which need not exist yet. */
+    fun moveToNewAlbum(name: String, access: ChangeAccess) {
+        val chosen = choosing.value ?: return
+        val choice = albumChoice.value ?: return
+        closeAlbums()
+        viewModelScope.launch {
+            move(chosen, withContext(Dispatchers.Default) { choice.folderFor(name) }, access)
+        }
+    }
+
+    private fun move(chosen: Picked, to: FolderKey, access: ChangeAccess) =
+        changer.move(picker(chosen.ids, chosen.version), to, chosen.version, access)
 
     // Here, not at the top: the holder has to exist first.
     init {
@@ -455,6 +549,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         val answer = snackbar.showSnackbar(
             when (message) {
                 is TrashMessage -> textOf(message, resources)
+                is ChangeMessage -> textOf(message, resources)
             },
             actionLabel = if (message.undo) resources.getString(R.string.undo) else null,
             duration = SnackbarDuration.Long,
@@ -472,6 +567,19 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             if (message.stale) resources.getString(R.string.library_changed) else null,
         )
         return parts.joinToString("\n")
+    }
+
+    private fun textOf(message: ChangeMessage, resources: Resources): String {
+        fun text(plural: Int, count: Int) =
+            if (count > 0) resources.getQuantityString(plural, count, count, message.album) else null
+        val changed = when (message.kind) {
+            ChangeKind.MOVED -> listOf(text(R.plurals.moved, message.done), text(R.plurals.not_moved, message.failed))
+            ChangeKind.MOVED_BACK -> listOf(text(R.plurals.not_moved_back, message.failed))
+            // Nothing copies or renames yet.
+            ChangeKind.COPIED, ChangeKind.RENAMED -> emptyList()
+        }
+        val stale = if (message.stale) resources.getString(R.string.library_changed) else null
+        return (changed + stale).filterNotNull().joinToString("\n")
     }
 
     val trashOpen: StateFlow<Boolean> = saved.getStateFlow(TRASH, false)

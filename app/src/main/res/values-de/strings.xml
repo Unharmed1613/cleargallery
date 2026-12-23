@@ -72,10 +72,10 @@
     <string name="trash_note">Android löscht diese Elemente nach Ablauf der Frist endgültig.</string>
     <string name="trash_empty">Hier liegt nichts Gelöschtes.</string>
     <string name="trash_failed">Gelöschtes lässt sich nicht lesen.</string>
-    <string name="media_access">Löschen ohne Nachfrage</string>
-    <string name="media_offer_title">Löschen ohne ständige Nachfrage?</string>
-    <string name="media_offer_text">Android fragt jedes Mal nach, wenn eine App Fotos löscht. Erlaubst du cleargallery die Medienverwaltung, entfällt das. Gelöschte Fotos lassen sich weiterhin zurückholen.</string>
-    <string name="media_offer_allow">Einmal erlauben</string>
+    <string name="media_access">Ändern ohne Nachfrage</string>
+    <string name="media_offer_title">Ändern ohne ständige Nachfrage?</string>
+    <string name="media_offer_text">Android fragt jedes Mal nach, wenn eine App Fotos löscht, verschiebt oder umbenennt. Erlaubst du cleargallery die Medienverwaltung, entfällt das. Gelöschte Fotos lassen sich weiterhin zurückholen.</string>
+    <string name="media_offer_allow">Erlauben</string>
     <string name="media_offer_later">Nicht jetzt</string>
     <plurals name="trashed">
         <item quantity="one">%d Element gelöscht</item>
@@ -109,4 +109,28 @@
     <string name="library_failed">Deine Fotos und Videos lassen sich gerade nicht lesen.</string>
     <string name="try_again">Erneut versuchen</string>
     <string name="library_changed">Die Mediathek hat sich geändert. Versuch es noch einmal.</string>
+    <string name="to_album">In Album</string>
+    <string name="move">Verschieben</string>
+    <string name="copy">Kopieren</string>
+    <string name="new_album">Neues Album</string>
+    <string name="album_name">Name des Albums</string>
+    <string name="create">Anlegen</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="name_invalid">Ein Name darf nicht mit einem Punkt beginnen und / \\ : * ? \" &lt; &gt; | nicht enthalten.</string>
+    <string name="name_too_long">Dieser Name ist zu lang.</string>
+    <string name="move_other_app">Einige dieser Elemente gehören einer anderen App. Android erlaubt nur, sie zu kopieren.</string>
+    <string name="move_several_volumes">Diese Elemente liegen auf verschiedenen Speichern. Gemeinsam lassen sie sich nur kopieren.</string>
+    <string name="progress">%1$d von %2$d</string>
+    <plurals name="moved">
+        <item quantity="one">%1$d Element nach „%2$s“ verschoben</item>
+        <item quantity="other">%1$d Elemente nach „%2$s“ verschoben</item>
+    </plurals>
+    <plurals name="not_moved">
+        <item quantity="one">%d Element ließ sich nicht verschieben.</item>
+        <item quantity="other">%d Elemente ließen sich nicht verschieben.</item>
+    </plurals>
+    <plurals name="not_moved_back">
+        <item quantity="one">%d Element ließ sich nicht zurückverschieben.</item>
+        <item quantity="other">%d Elemente ließen sich nicht zurückverschieben.</item>
+    </plurals>
 </resources>

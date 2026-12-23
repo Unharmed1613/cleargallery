@@ -7,6 +7,20 @@ val Folder.key: FolderKey get() = FolderKey(volume, relativePath)
 
 val MediaItem.folder: FolderKey get() = FolderKey(volume, relativePath)
 
+/** Whether both are the same folder. Android tells paths apart without regard to case. */
+infix fun FolderKey.isSameAs(other: FolderKey): Boolean =
+    volume == other.volume && relativePath.equals(other.relativePath, ignoreCase = true)
+
+/** What an item is to become. The file's content stays. */
+data class Change(val item: MediaItem, val to: FolderKey, val name: String)
+
+/** Back to the folder and name of [Change.item], for the item as it is once this change is made. */
+fun Change.undone(): Change = Change(
+    item = item.copy(volume = to.volume, relativePath = to.relativePath, name = name),
+    to = item.folder,
+    name = item.name,
+)
+
 enum class Placement { MOVE, COPY }
 
 /** Why some items cannot be moved at all. */
@@ -31,10 +45,9 @@ fun targets(folders: List<Folder>, items: List<MediaItem>, placement: Placement)
     }
     if (placement == Placement.COPY) return possible
 
-    val volume = items.firstOrNull()?.volume
-    // The one folder that holds all of the items, if there is one.
-    val source = items.map { it.folder.comparable() }.distinct().singleOrNull()
-    return possible.filter { it.volume == volume && it.key.comparable() != source }
+    val first = items.firstOrNull()?.folder ?: return emptyList()
+    val together = items.all { it.folder isSameAs first }
+    return possible.filter { it.volume == first.volume && !(together && it.key isSameAs first) }
 }
 
 private const val PRIMARY_VOLUME = "external_primary"
@@ -43,11 +56,8 @@ private const val PRIMARY_VOLUME = "external_primary"
 fun newAlbum(name: String, items: List<MediaItem>, folders: List<Folder>): FolderKey {
     val volume = items.map { it.volume }.distinct().singleOrNull() ?: PRIMARY_VOLUME
     val album = FolderKey(volume, "Pictures/${name.trim()}/")
-    return folders.firstOrNull { it.key.comparable() == album.comparable() }?.key ?: album
+    return folders.firstOrNull { it.key isSameAs album }?.key ?: album
 }
-
-/** Android tells paths apart without regard to case. */
-private fun FolderKey.comparable() = copy(relativePath = relativePath.lowercase())
 
 enum class NameProblem { EMPTY, INVALID, TOO_LONG, TAKEN }
 
@@ -79,10 +89,9 @@ fun splitName(name: String): FileName {
 fun renameProblem(item: MediaItem, base: String, library: List<MediaItem>): NameProblem? {
     nameProblem(base)?.let { return it }
     val name = base.trim() + splitName(item.name).extension
-    val folder = item.folder.comparable()
     val taken = library.any {
         // The name first: it rules out nearly every item without building anything.
-        it.name.equals(name, ignoreCase = true) && it.key != item.key && it.folder.comparable() == folder
+        it.name.equals(name, ignoreCase = true) && it.key != item.key && it.folder isSameAs item.folder
     }
     return if (taken) NameProblem.TAKEN else null
 }

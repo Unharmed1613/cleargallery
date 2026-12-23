@@ -1,0 +1,172 @@
+package eu.cleargallery.app.ui
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Process
+import android.provider.MediaStore
+import android.util.Log
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.ViewModelProvider
+import eu.cleargallery.app.core.Change
+import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.batches
+import eu.cleargallery.app.data.uri
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/**
+ * What a change of folder or name has achieved. [declined] says that the user refused a request,
+ * [failed] counts what Android did not change although they did not, and [stale] says that nothing
+ * more was touched because the library's version is no longer the one of the items. What was not
+ * reached, because the change was declined, cancelled or stale, is in none of them.
+ */
+data class ChangeResult(
+    val done: List<Change>,
+    val declined: Boolean,
+    val failed: Int = 0,
+    val stale: Boolean = false,
+)
+
+private const val TAG = "ChangeRequests"
+
+/**
+ * Makes [changes] batch by batch. [mayWrite] tells what Android lets the app change already; for the
+ * rest of a batch [ask] puts the request to the user and tells whether they agreed. [apply] makes one
+ * change and tells whether it worked. [holds] turns false once the numbers of the items can stand for
+ * other files; nothing is asked for or changed after that.
+ *
+ * [onDone] is told how many changes are made: first when Android has agreed to a batch, then after
+ * each change. If the coroutine is cancelled, the result still says what was done by then. A change
+ * that is under way is finished first.
+ */
+internal suspend fun changeInBatches(
+    changes: List<Change>,
+    size: Int = 2000,
+    holds: suspend () -> Boolean,
+    onDone: (Int) -> Unit = {},
+    onFailure: (Exception) -> Unit = { Log.w(TAG, "Changing the library failed", it) },
+    mayWrite: suspend (MediaItem) -> Boolean,
+    ask: suspend (List<MediaItem>) -> Boolean,
+    apply: suspend (Change) -> Boolean,
+): ChangeResult {
+    val done = ArrayList<Change>()
+    var failed = 0
+    fun result(declined: Boolean = false, stale: Boolean = false) = ChangeResult(done, declined, failed, stale)
+
+    /** Whether the app may change all of [batch] now. */
+    suspend fun allowed(batch: List<Change>): Boolean {
+        val request = batch.map { it.item }.filterNot { mayWrite(it) }
+        return request.isEmpty() || ask(request)
+    }
+
+    var reached = 0
+    try {
+        for (batch in batches(changes, size)) {
+            if (!holds()) return result(stale = true)
+            val agreed = try {
+                allowed(batch)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onFailure(e)
+                failed += changes.size - reached
+                return result()
+            }
+            if (!agreed) return result(declined = true)
+            onDone(done.size)
+            for (change in batch) {
+                if (!currentCoroutineContext().isActive) return result()
+                // Asked each time: the user can take long to agree, and many changes take long too.
+                if (!holds()) return result(stale = true)
+                val applied = try {
+                    // Whether a change was made must be known also if it is cancelled meanwhile.
+                    withContext(NonCancellable) { apply(change) }
+                } catch (e: Exception) {
+                    onFailure(e)
+                    false
+                }
+                if (applied) done += change else failed++
+                reached++
+                onDone(done.size)
+            }
+        }
+    } catch (_: CancellationException) {
+        // Falls through to what was done.
+    }
+    return result()
+}
+
+/**
+ * Runs [block] in [context]. Other than with withContext, a caller that was cancelled meanwhile still
+ * gets what [block] has returned.
+ */
+internal suspend fun <T : Any> resultOn(context: CoroutineContext, block: suspend () -> T): T {
+    var result: T? = null
+    try {
+        withContext(context) { result = block() }
+    } catch (e: CancellationException) {
+        return result ?: throw e
+    }
+    return checkNotNull(result)
+}
+
+/** What changing the folder or name of items needs from Android. */
+interface ChangeAccess : MediaAccess {
+    /** Makes [changes], see [changeInBatches]: also a cancelled caller learns what was done. */
+    suspend fun change(changes: List<Change>, holds: suspend () -> Boolean, onDone: (Int) -> Unit): ChangeResult
+
+    /** MediaStore's version at this moment, null if it cannot be read. */
+    suspend fun libraryVersion(): String?
+}
+
+/**
+ * Changes the folder and name of items, never what is in them. Android's question goes through
+ * [trash], which shares its screens with this.
+ */
+class ChangeRequests(
+    activity: ComponentActivity,
+    private val trash: TrashRequests,
+) : ChangeAccess, MediaAccess by trash {
+    private val context: Context = activity.applicationContext
+    private val pending = ViewModelProvider(activity)[PendingRequests::class.java]
+
+    override suspend fun change(
+        changes: List<Change>,
+        holds: suspend () -> Boolean,
+        onDone: (Int) -> Unit,
+    ): ChangeResult = pending.one.withLock {
+        resultOn(Dispatchers.IO) {
+            changeInBatches(changes, holds = holds, onDone = onDone, mayWrite = ::mayWrite, ask = ::ask, apply = ::apply)
+        }
+    }
+
+    override suspend fun libraryVersion(): String? = trash.libraryVersion()
+
+    /** Android keeps what the user agreed to, so an undo does not have to ask again. */
+    private fun mayWrite(item: MediaItem): Boolean = context.checkUriPermission(
+        item.uri(),
+        Process.myPid(),
+        Process.myUid(),
+        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+    ) == PackageManager.PERMISSION_GRANTED
+
+    private suspend fun ask(items: List<MediaItem>): Boolean =
+        trash.confirm(MediaStore.createWriteRequest(context.contentResolver, items.map { it.uri() }))
+
+    /** If the name is taken there, Android adds a number to it and overwrites nothing. */
+    private fun apply(change: Change): Boolean {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.RELATIVE_PATH, change.to.relativePath)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, change.name)
+        }
+        return context.contentResolver.update(change.item.uri(), values, null) == 1
+    }
+}

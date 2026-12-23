@@ -393,6 +393,7 @@ private fun ActionBar(model: GalleryViewModel, trash: TrashRequests) {
         BarButton(if (marked) R.drawable.ic_heart else R.drawable.ic_heart_outline, R.string.favorite) {
             model.toggleFavorite()
         }
+        BarButton(R.drawable.ic_album, R.string.to_album) { model.chooseAlbum() }
         BarButton(R.drawable.ic_delete, R.string.delete) { model.deleteSelection(trash) }
     }
 }

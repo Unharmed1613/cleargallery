@@ -74,10 +74,10 @@
     <string name="trash_note">Android deletes these items for good when their time is up.</string>
     <string name="trash_empty">The trash is empty.</string>
     <string name="trash_failed">The trash cannot be read.</string>
-    <string name="media_access">Delete without being asked</string>
-    <string name="media_offer_title">Delete without being asked every time?</string>
-    <string name="media_offer_text">Android asks for confirmation each time an app deletes photos. If you allow cleargallery to manage media, that question goes away. Deleted photos can still be restored.</string>
-    <string name="media_offer_allow">Allow once</string>
+    <string name="media_access">Change without being asked</string>
+    <string name="media_offer_title">Change without being asked every time?</string>
+    <string name="media_offer_text">Android asks for confirmation each time an app deletes, moves or renames photos. If you allow cleargallery to manage media, that question goes away. Deleted photos can still be restored.</string>
+    <string name="media_offer_allow">Allow</string>
     <string name="media_offer_later">Not now</string>
     <plurals name="trashed">
         <item quantity="one">%d item deleted</item>
@@ -111,4 +111,28 @@
     <string name="library_failed">Your photos and videos cannot be read right now.</string>
     <string name="try_again">Try again</string>
     <string name="library_changed">The library has changed. Try again.</string>
+    <string name="to_album">To album</string>
+    <string name="move">Move</string>
+    <string name="copy">Copy</string>
+    <string name="new_album">New album</string>
+    <string name="album_name">Name of the album</string>
+    <string name="create">Create</string>
+    <string name="cancel">Cancel</string>
+    <string name="name_invalid">A name cannot start with a dot or contain / \\ : * ? \" &lt; &gt; |</string>
+    <string name="name_too_long">This name is too long.</string>
+    <string name="move_other_app">Some of these items belong to another app. Android only lets you copy them.</string>
+    <string name="move_several_volumes">These items are on different storage. They can only be copied together.</string>
+    <string name="progress">%1$d of %2$d</string>
+    <plurals name="moved">
+        <item quantity="one">%1$d item moved to “%2$s”</item>
+        <item quantity="other">%1$d items moved to “%2$s”</item>
+    </plurals>
+    <plurals name="not_moved">
+        <item quantity="one">%d item could not be moved.</item>
+        <item quantity="other">%d items could not be moved.</item>
+    </plurals>
+    <plurals name="not_moved_back">
+        <item quantity="one">%d item could not be moved back.</item>
+        <item quantity="other">%d items could not be moved back.</item>
+    </plurals>
 </resources>
