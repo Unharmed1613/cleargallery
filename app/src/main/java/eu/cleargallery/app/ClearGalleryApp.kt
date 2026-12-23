@@ -2,6 +2,7 @@ package eu.cleargallery.app
 
 import android.app.Application
 import eu.cleargallery.app.core.FolderKey
+import eu.cleargallery.app.data.ChosenPerRow
 import eu.cleargallery.app.data.Favorites
 import eu.cleargallery.app.data.FavoritesDb
 import eu.cleargallery.app.data.MediaRepository
@@ -21,17 +22,21 @@ import kotlinx.coroutines.launch
 class ClearGalleryApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    val settings by lazy { Settings(settingsStore) }
+    val settings by lazy { Settings(settingsStore, scope) }
 
     /** The folders left out of the timeline, null until they have been read. */
     val hidden: StateFlow<Set<FolderKey>?> by lazy {
         settings.hidden.stateIn(scope, SharingStarted.Eagerly, null)
     }
 
+    /** The size of the tiles, the same in every area. */
+    val perRow by lazy { ChosenPerRow(settings, scope) }
+
     override fun onCreate() {
         super.onCreate()
-        // Read from the start, beside the library: the timeline waits for it.
+        // Read from the start, beside the library: the timeline waits for both.
         hidden
+        perRow
     }
 
     val media by lazy {

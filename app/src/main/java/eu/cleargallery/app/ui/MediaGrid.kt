@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
@@ -73,11 +75,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Heading
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.Pinch
 import eu.cleargallery.app.core.Row as TimelineRow
 import eu.cleargallery.app.core.SwipeSelection
 import eu.cleargallery.app.core.Timeline
@@ -109,6 +113,9 @@ private val GAP = 2.dp
 /** How long the scroller has to rest before pictures are loaded again. */
 private const val REST_MS = 100L
 
+/** The largest letters on a narrow tile, whatever the font size of the phone. */
+private val NARROW_TEXT = 13.dp
+
 private val SCRIM = Color(0x99000000)
 
 /** A badge of a grid's own on a tile: [short] is shown, [spoken] is read out with the tile. */
@@ -117,6 +124,12 @@ data class TileBadge(val short: String, val spoken: String)
 /** A tile with a badge of its own has the video badge at the top, where it must leave room for the selection mark. */
 internal fun showsDuration(durationMs: Long, ownBadge: Boolean, selecting: Boolean): Boolean =
     durationMs > 0 && !(ownBadge && selecting)
+
+/**
+ * Whether a tile is too narrow for a heart and a duration side by side. The measure is the width that has
+ * room for both in letters of normal size. Everything on such a tile is kept small enough for 48 dp.
+ */
+internal fun isNarrow(tileDp: Float, fontScale: Float): Boolean = tileDp < 88 * maxOf(1f, fontScale)
 
 /** The wording of a date as it is usual in [locale], with the fields of [skeleton]. */
 internal fun dateFormat(locale: Locale, skeleton: String): DateTimeFormatter =
@@ -156,6 +169,7 @@ internal fun thumbnail(item: MediaItem, sizePx: Int, paused: () -> Boolean = { f
  *
  * Holding a tile selects it, swiping on from there extends the selection. While [selection] is not
  * empty, a tap toggles. What is no longer in a [complete] timeline drops out of the selection.
+ * Two fingers change the size of the tiles: from [perRow] as they touch down, each step to [onPerRow].
  * [badge] says what else a tile shows and reads out.
  */
 @Composable
@@ -169,6 +183,8 @@ fun MediaGrid(
     onOpen: (MediaItem) -> Unit,
     selection: Set<Long>,
     onSelect: (Set<Long>) -> Unit,
+    perRow: () -> Int,
+    onPerRow: (Int) -> Unit,
     modifier: Modifier = Modifier,
     complete: Boolean = true,
     version: String? = null,
@@ -203,9 +219,11 @@ fun MediaGrid(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val gapPx = with(LocalDensity.current) { GAP.roundToPx() }
         val tilePx = ((constraints.maxWidth - (columns - 1) * gapPx) / columns).coerceAtLeast(1)
+        val narrow = with(LocalDensity.current) { isNarrow(tilePx.toDp().value, fontScale) }
 
         LazyColumn(
             Modifier.fillMaxSize()
+                .pinch(ignored = { swipe.value != null }, perRow, onPerRow)
                 .swipeSelection(swipe, timeline, complete, version, columns, gapPx, listState, { selected }, { select(it) }),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(GAP),
@@ -249,6 +267,7 @@ fun MediaGrid(
                                     selected = if (selecting) item.id in selection else null,
                                     onToggle = { id -> select(if (id in selected) selected - id else selected + id) },
                                     badge = badge?.invoke(item),
+                                    narrow = narrow,
                                     modifier = Modifier.weight(1f).aspectRatio(1f),
                                 )
                             }
@@ -297,6 +316,7 @@ private fun Tile(
     selected: Boolean?,
     onToggle: (Long) -> Unit,
     badge: TileBadge?,
+    narrow: Boolean,
     modifier: Modifier,
 ) {
     val colors = LocalClearColors.current
@@ -344,23 +364,27 @@ private fun Tile(
         }
         if (selected != null) SelectionMark(selected, Modifier.align(Alignment.TopStart))
         if (favorite) {
-            Badge(Modifier.align(Alignment.BottomStart)) { Symbol(R.drawable.ic_heart) }
+            // The duration takes the whole lower edge of a narrow tile.
+            val atTop = narrow && item.kind == Kind.VIDEO && badge == null
+            Badge(narrow, Modifier.align(if (atTop) Alignment.TopEnd else Alignment.BottomStart)) {
+                Symbol(R.drawable.ic_heart)
+            }
         }
         if (badge != null) {
-            Badge(Modifier.align(Alignment.BottomStart)) {
+            Badge(narrow, Modifier.align(Alignment.BottomStart)) {
                 // The description of the tile says it.
-                BadgeText(badge.short)
+                BadgeText(badge.short, narrow)
             }
         }
         if (item.kind == Kind.VIDEO) {
             // A badge of its own takes the whole lower edge of a small tile.
-            Badge(Modifier.align(if (badge == null) Alignment.BottomEnd else Alignment.TopEnd)) {
-                Symbol(R.drawable.ic_play)
+            Badge(narrow, Modifier.align(if (badge == null) Alignment.BottomEnd else Alignment.TopEnd)) {
                 // Unknown for a broken file.
-                if (showsDuration(item.durationMs, ownBadge = badge != null, selecting = selected != null)) {
-                    // The description of the tile says what it is.
-                    BadgeText(DateUtils.formatElapsedTime(item.durationMs / 1000))
-                }
+                val timed = showsDuration(item.durationMs, ownBadge = badge != null, selecting = selected != null)
+                // On a narrow tile the duration alone has to say that it is a video.
+                if (!narrow || !timed) Symbol(R.drawable.ic_play)
+                // The description of the tile says what it is.
+                if (timed) BadgeText(DateUtils.formatElapsedTime(item.durationMs / 1000), narrow)
             }
         }
     }
@@ -386,9 +410,9 @@ private fun SelectionMark(selected: Boolean, modifier: Modifier) {
 
 /** A mark on a tile, readable on any picture. */
 @Composable
-private fun Badge(modifier: Modifier, content: @Composable () -> Unit) {
+private fun Badge(narrow: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
     Row(
-        modifier.padding(4.dp).background(SCRIM, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier.padding(if (narrow) 2.dp else 4.dp).background(SCRIM, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) { content() }
@@ -396,8 +420,14 @@ private fun Badge(modifier: Modifier, content: @Composable () -> Unit) {
 
 /** The words of a badge, not read out. In large letters a small tile is too narrow: smaller, but one line. */
 @Composable
-private fun BadgeText(text: String) {
-    val style = MaterialTheme.typography.labelSmall
+private fun BadgeText(text: String, narrow: Boolean) {
+    val normal = MaterialTheme.typography.labelSmall
+    // Room above is needed for the selection mark or another badge, so the height has a limit as well.
+    val limit = with(LocalDensity.current) { NARROW_TEXT.toSp() }
+    val style = if (!narrow) normal else normal.copy(
+        fontSize = minOf(normal.fontSize.value, limit.value).sp,
+        lineHeight = 1.2.em,
+    )
     Text(
         text,
         color = Color.White,
@@ -412,6 +442,46 @@ private fun BadgeText(text: String) {
 @Composable
 private fun Symbol(icon: Int) {
     Image(painterResource(icon), null, Modifier.size(12.dp), colorFilter = ColorFilter.tint(Color.White))
+}
+
+/**
+ * Two fingers that change the size of the tiles. From the second finger on until all are lifted, nothing
+ * else gets to see them, so that neither a tap nor a scroll comes of it. While [ignored], as the second
+ * finger touches down, whatever is going on keeps them.
+ */
+@Composable
+private fun Modifier.pinch(ignored: () -> Boolean, perRow: () -> Int, onPerRow: (Int) -> Unit): Modifier {
+    val isIgnored by rememberUpdatedState(ignored)
+    val current by rememberUpdatedState(perRow)
+    val change by rememberUpdatedState(onPerRow)
+    val haptic = LocalHapticFeedback.current
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var event: PointerEvent
+            do {
+                event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.none { it.pressed }) return@awaitEachGesture
+            } while (event.changes.count { it.pressed } < 2)
+            // Waits until all fingers are lifted, so a finger added later starts nothing either.
+            if (isIgnored()) return@awaitEachGesture
+
+            var size = current()
+            val pinch = Pinch(size)
+            while (true) {
+                event.changes.forEach { it.consume() }
+                if (event.changes.none { it.pressed }) break
+                // 1 while only one finger is left.
+                val now = pinch.zoomBy(event.calculateZoom())
+                if (now != size) {
+                    size = now
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    change(now)
+                }
+                event = awaitPointerEvent(PointerEventPass.Initial)
+            }
+        }
+    }
 }
 
 /** How close to the upper or lower edge a swipe scrolls the grid, and how fast at most. */

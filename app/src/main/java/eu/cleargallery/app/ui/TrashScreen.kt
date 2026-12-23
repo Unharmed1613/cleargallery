@@ -54,7 +54,6 @@ import eu.cleargallery.app.GridModel
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
-import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.ui.theme.LocalClearColors
 
 /** What Android still keeps of the deleted items. They can be looked at and restored, nothing else. */
@@ -121,8 +120,8 @@ fun TrashScreen(model: GalleryViewModel, requests: TrashRequests) {
                     modifier = Modifier.fillMaxWidth().background(colors.soft).padding(horizontal = 16.dp, vertical = 12.dp),
                 )
                 BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                    val columns = columnsFor(maxWidth.value)
-                    LaunchedEffect(columns) { model.setColumns(columns) }
+                    val width = maxWidth.value
+                    LaunchedEffect(width) { model.setWidth(width) }
                     val read = state
                     when {
                         read == null -> Loading()
@@ -131,7 +130,8 @@ fun TrashScreen(model: GalleryViewModel, requests: TrashRequests) {
                             LaunchedEffect(Unit) { model.clearSelection() }
                             Empty(R.string.trash_empty)
                         }
-                        read.grid.columns != columns -> Unit
+                        // Just turned. In another size, the old grid stays until the new one is there.
+                        read.grid.cut.widthDp != width -> Unit
                         else -> TrashGrid(model, read.grid, read.daysLeft) { previewId = it.id }
                     }
                 }
@@ -149,7 +149,7 @@ private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Lo
     val resources = LocalResources.current
     MediaGrid(
         timeline = grid.timeline,
-        columns = grid.columns,
+        columns = grid.cut.columns,
         listState = position.list,
         favorites = emptySet(),
         today = calendar.today,
@@ -157,6 +157,8 @@ private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Lo
         onOpen = onOpen,
         selection = model.selectionFor(grid.version),
         onSelect = { model.select(it, grid.version) },
+        perRow = model::perRowNow,
+        onPerRow = model::setPerRow,
         version = grid.version,
         badge = { item ->
             val days = daysLeft[item.id] ?: 0

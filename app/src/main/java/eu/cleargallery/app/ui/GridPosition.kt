@@ -50,8 +50,8 @@ class GridPosition {
         val kept = moved?.takeIf { stillWhereMoved(at, it.second, atEnd = !list.canScrollForward) }
         val anchor = if (kept != null) kept.first else anchorAt(old.timeline, at.row, at.offset)
         var place = placeOf(model.timeline, anchor)
-        // The offset is in pixels of the old rows.
-        if (model.columns != old.columns) place = place.copy(offset = 0)
+        // The offset is in pixels of the old rows, which had another height.
+        if (model.cut != old.cut) place = place.copy(offset = 0)
         list.requestScrollToItem(place.row, place.offset)
         moved = anchor to place
     }

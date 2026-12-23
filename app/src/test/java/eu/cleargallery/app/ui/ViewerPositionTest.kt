@@ -3,6 +3,7 @@ package eu.cleargallery.app.ui
 import eu.cleargallery.app.GridModel
 import eu.cleargallery.app.Source
 import eu.cleargallery.app.core.BERLIN
+import eu.cleargallery.app.core.Cut
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.item
@@ -131,7 +132,7 @@ class ViewerPositionTest {
 
     // Opened while the library was still being read: only the newest favorite was known.
     private fun favorites(vararg items: MediaItem, complete: Boolean = true, version: String? = "a") =
-        GridModel(Source.Favorites, buildTimeline(items.toList(), 4, BERLIN), 4, BERLIN, complete, version)
+        GridModel(Source.Favorites, buildTimeline(items.toList(), 4, BERLIN), Cut(4, 411f), BERLIN, complete, version)
 
     private fun openedEarly() = ViewerPosition(three.take(1), 0, "a", complete = false)
 

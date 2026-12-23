@@ -150,4 +150,5 @@
     <string name="hide_from_timeline">Aus Zeitachse ausblenden</string>
     <string name="show_in_timeline">In Zeitachse zeigen</string>
     <string name="folder_hidden">Ausgeblendet</string>
+    <string name="per_row">Bilder pro Zeile</string>
 </resources>

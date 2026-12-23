@@ -73,7 +73,6 @@ import eu.cleargallery.app.Tab
 import eu.cleargallery.app.core.ItemKey
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
-import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.indexAfterChange
 import eu.cleargallery.app.core.key as itemKey
 import eu.cleargallery.app.core.pagesStillThere
@@ -218,8 +217,8 @@ fun ViewerScreen(model: GalleryViewModel, trash: TrashRequests, changes: ChangeA
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         // After the process was ended, no grid has said how to cut the timeline.
-        val columns = columnsFor(maxWidth.value)
-        LaunchedEffect(columns) { model.ensureColumns(columns) }
+        val width = maxWidth.value
+        LaunchedEffect(width) { model.ensureWidth(width) }
 
         val position = model.viewer
         if (position == null) {

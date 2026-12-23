@@ -68,6 +68,3 @@ fun buildTimeline(items: List<MediaItem>, columns: Int, zone: ZoneId): Timeline 
     }
     return Timeline(sorted, rows, months)
 }
-
-/** Tiles per row: about 110 dp each, but never fewer than four. */
-fun columnsFor(widthDp: Float): Int = maxOf(4, (widthDp / 110).toInt())

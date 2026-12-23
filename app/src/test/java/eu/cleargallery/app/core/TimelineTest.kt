@@ -17,13 +17,6 @@ class TimelineTest {
 
     private fun days(timeline: Timeline) = timeline.rows.filterIsInstance<Row.Header>().map { it.day }
 
-    @Test fun columnsGrowWithTheWidthButNeverFallBelowFour() {
-        assertEquals(4, columnsFor(320f))
-        assertEquals(4, columnsFor(360f))
-        assertEquals(4, columnsFor(411f))
-        assertEquals(8, columnsFor(915f))
-    }
-
     @Test fun rowsHoldAHeaderPerDayAndAtMostTheColumnsPerRow() {
         val items = (1L..5L).map { item(it, millis("2026-07-15T12:00")) } + item(6, millis("2026-07-14T12:00"))
         val timeline = buildTimeline(items, 4, BERLIN)

@@ -21,6 +21,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import eu.cleargallery.app.core.Cut
+import eu.cleargallery.app.core.DEFAULT_PER_ROW
 import eu.cleargallery.app.core.Folder
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
@@ -29,6 +31,7 @@ import eu.cleargallery.app.core.Picked
 import eu.cleargallery.app.core.Placement
 import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
+import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.daysLeft
 import eu.cleargallery.app.core.deselectMoved
 import eu.cleargallery.app.core.foldersOf
@@ -81,7 +84,7 @@ enum class Tab { TIMELINE, FOLDERS, FAVORITES }
 data class GridModel(
     val source: Source,
     val timeline: Timeline,
-    val columns: Int,
+    val cut: Cut,
     val zone: ZoneId,
     val complete: Boolean,
     /** MediaStore's version the items were read under. Their numbers mean nothing under another one. */
@@ -135,7 +138,21 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
 
     val thumbnails = Thumbnails(application.contentResolver, (Runtime.getRuntime().maxMemory() / 8).toInt())
 
-    private val columns = MutableStateFlow(0)
+    /** How many items are in a row on an upright phone, null until that has been read. */
+    val perRow: StateFlow<Int?> = app.perRow.value
+
+    /** The size of the tiles for a gesture that starts now. A grid is only there once it is known. */
+    fun perRowNow(): Int = perRow.value ?: DEFAULT_PER_ROW
+
+    fun setPerRow(perRow: Int) = app.perRow.choose(perRow)
+
+    // Null until a grid has said how wide it is.
+    private val widthDp = MutableStateFlow<Float?>(null)
+
+    // Nothing before the stored size is known, so that no grid shows up in another one first.
+    private val cut: Flow<Cut> = combine(widthDp.filterNotNull(), perRow.filterNotNull()) { width, perRow ->
+        Cut(columnsFor(width, perRow), width)
+    }
 
     private val _calendar = MutableStateFlow(now())
     val calendar: StateFlow<Calendar> = _calendar
@@ -231,15 +248,20 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     )
 
     private fun models(input: Flow<Shown?>): StateFlow<GridModel?> =
-        combine(input, columns, _calendar.map { it.zone }.distinctUntilChanged()) { shown, columns, zone ->
-            if (shown == null || columns == 0) return@combine null
-            val timeline = buildTimeline(shown.items, columns, zone)
-            GridModel(shown.source, timeline, columns, zone, shown.complete, shown.version, shown.allHidden)
+        combine(input.map(::sorted), cut, _calendar.map { it.zone }.distinctUntilChanged()) { shown, cut, zone ->
+            if (shown == null) return@combine null
+            val timeline = buildTimeline(shown.items, cut.columns, zone)
+            GridModel(shown.source, timeline, cut, zone, shown.complete, shown.version, shown.allHidden)
         }
             .filterNotNull()
             // Sorting many items takes too long for the main thread.
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    /** In order already here, so that another size of the tiles only has to cut the rows anew. */
+    private fun sorted(shown: Shown?): Shown? = shown?.run {
+        Shown(source, items.sortedWith(timelineOrder), complete, version, allHidden)
+    }
 
     private val dayChange = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = refreshCalendar()
@@ -263,8 +285,9 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         _calendar.value = now()
     }
 
-    fun setColumns(count: Int) {
-        columns.value = count
+    /** A grid is this wide, and its timeline is to be cut for that. */
+    fun setWidth(dp: Float) {
+        widthDp.value = dp
     }
 
     fun selectTab(tab: Tab) {
@@ -273,9 +296,9 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         saved[TAB] = tab.name
     }
 
-    /** Sets the columns if no grid has done so, so that there are timelines to view. */
-    fun ensureColumns(count: Int) {
-        columns.compareAndSet(0, count)
+    /** Sets the width if no grid has done so, so that there are timelines to view. */
+    fun ensureWidth(dp: Float) {
+        widthDp.compareAndSet(null, dp)
     }
 
     fun openViewer(grid: GridModel, item: MediaItem) {
@@ -578,13 +601,13 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     private var reading: Job? = null
 
     val trash: StateFlow<TrashState?> =
-        combine(trashed, columns, _calendar.map { it.zone }.distinctUntilChanged()) { read, columns, zone ->
-            if (read == null || columns == 0) return@combine null
+        combine(trashed, cut, _calendar.map { it.zone }.distinctUntilChanged()) { read, cut, zone ->
+            if (read == null) return@combine null
             val list = read.items.getOrNull() ?: return@combine TrashState(null, emptyMap())
             val now = System.currentTimeMillis() / 1000
-            val timeline = buildTimeline(list.map { it.item }, columns, zone)
+            val timeline = buildTimeline(list.map { it.item }, cut.columns, zone)
             TrashState(
-                GridModel(Source.Trashed, timeline, columns, zone, complete = true, read.version),
+                GridModel(Source.Trashed, timeline, cut, zone, complete = true, read.version),
                 list.associate { it.item.id to daysLeft(it.expiresAtS, now) },
             )
         }

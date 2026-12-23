@@ -4,17 +4,34 @@ import android.content.Context
 import android.util.Log
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import eu.cleargallery.app.core.DEFAULT_PER_ROW
 import eu.cleargallery.app.core.FolderKey
+import eu.cleargallery.app.core.PER_ROW
 import java.io.IOException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** The file of the [Settings]. To be opened once per process. */
 val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(
@@ -26,20 +43,36 @@ val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(
 // Each entry is "volume:path". The name of a volume has no colon, a path can have some.
 private val HIDDEN = stringSetPreferencesKey("hiddenFolders")
 
+private val SIZE = intPreferencesKey("perRow")
+
 private const val TAG = "Settings"
 
-/** What the user has set up. */
+/** The pause after the first failed read. It grows with each further one, up to ten times as long. */
+private const val RETRY_MS = 2_000L
+
+/** What the user has set up. The file is read once in [scope], from the first look at any of it on. */
 class Settings(
     private val store: DataStore<Preferences>,
+    scope: CoroutineScope,
+    private val retryMs: Long = RETRY_MS,
     private val onFailure: (Exception) -> Unit = { Log.w(TAG, "Reading or storing the settings failed", it) },
 ) {
-    /** The folders that are left out of the timeline, none if that cannot be read. */
-    val hidden: Flow<Set<FolderKey>> = store.data
-        .catch {
-            if (it !is IOException) throw it
-            onFailure(it)
-            emit(emptyPreferences())
-        }
+    private val preferences: Flow<Preferences> = flow {
+        var known = false
+        emitAll(
+            store.data.onEach { known = true }.retryWhen { cause, attempt ->
+                if (cause !is IOException) return@retryWhen false
+                onFailure(cause)
+                // The timeline must not wait for the next try. What was read before still holds.
+                if (!known) emit(emptyPreferences())
+                delay(retryMs * minOf(attempt + 1, 10))
+                true
+            },
+        )
+    }.shareIn(scope, SharingStarted.Lazily, replay = 1)
+
+    /** The folders that are left out of the timeline, none as long as that cannot be read. */
+    val hidden: Flow<Set<FolderKey>> = preferences
         .map { preferences ->
             preferences[HIDDEN].orEmpty().mapTo(HashSet()) {
                 FolderKey(it.substringBefore(':'), it.substringAfter(':'))
@@ -47,15 +80,46 @@ class Settings(
         }
         .distinctUntilChanged()
 
+    /** How many items are in a row, [DEFAULT_PER_ROW] if unset or unreadable, always within [PER_ROW]. */
+    val perRow: Flow<Int> = preferences
+        .map { (it[SIZE] ?: DEFAULT_PER_ROW).coerceIn(PER_ROW) }
+        .distinctUntilChanged()
+
     suspend fun setHidden(folder: FolderKey, hidden: Boolean) {
         val entry = "${folder.volume}:${folder.relativePath}"
+        edit {
+            val before = it[HIDDEN].orEmpty()
+            it[HIDDEN] = if (hidden) before + entry else before - entry
+        }
+    }
+
+    suspend fun setPerRow(perRow: Int) = edit { it[SIZE] = perRow.coerceIn(PER_ROW) }
+
+    private suspend fun edit(change: (MutablePreferences) -> Unit) {
         try {
-            store.edit {
-                val before = it[HIDDEN].orEmpty()
-                it[HIDDEN] = if (hidden) before + entry else before - entry
-            }
+            store.edit { change(it) }
         } catch (e: IOException) {
             onFailure(e)
         }
+    }
+}
+
+/**
+ * How many items are in a row right now: what was chosen last, else what is stored. A choice counts at
+ * once and is stored in [scope], one after the other, so that the last one is what stays.
+ */
+class ChosenPerRow(settings: Settings, scope: CoroutineScope) {
+    private val chosen = MutableStateFlow<Int?>(null)
+
+    /** Null until the settings are read. */
+    val value: StateFlow<Int?> = combine(chosen, settings.perRow) { chosen, stored -> chosen ?: stored }
+        .stateIn(scope, SharingStarted.Eagerly, null)
+
+    init {
+        scope.launch { chosen.filterNotNull().collect(settings::setPerRow) }
+    }
+
+    fun choose(perRow: Int) {
+        chosen.value = perRow.coerceIn(PER_ROW)
     }
 }

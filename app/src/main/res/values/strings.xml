@@ -152,4 +152,5 @@
     <string name="hide_from_timeline">Hide from timeline</string>
     <string name="show_in_timeline">Show in timeline</string>
     <string name="folder_hidden">Hidden</string>
+    <string name="per_row">Items per row</string>
 </resources>

@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -41,6 +43,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +67,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -78,7 +82,7 @@ import eu.cleargallery.app.R
 import eu.cleargallery.app.Source
 import eu.cleargallery.app.Tab
 import eu.cleargallery.app.core.FolderKey
-import eu.cleargallery.app.core.columnsFor
+import eu.cleargallery.app.core.PER_ROW
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.ui.theme.LocalClearColors
 import kotlinx.coroutines.Dispatchers
@@ -112,6 +116,7 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
     val folder by model.folder.collectAsStateWithLifecycle()
     val openFolder = folder.takeIf { tab == Tab.FOLDERS }
     val hidden by model.hidden.collectAsStateWithLifecycle()
+    val perRow by model.perRow.collectAsStateWithLifecycle()
 
     BackHandler(enabled = openFolder != null || tab != Tab.TIMELINE) {
         if (openFolder != null) model.closeFolder() else model.selectTab(Tab.TIMELINE)
@@ -141,6 +146,8 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
                         hidden?.contains(FolderKey(open.volume, open.relativePath))
                     },
                     onFolderHidden = { on -> openFolder?.let { model.setHidden(it, on) } },
+                    perRow = perRow,
+                    onPerRow = model::setPerRow,
                     onTrash = model::openTrash,
                     onMediaAccess = {
                         scope.launch {
@@ -158,15 +165,15 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (access == Access.PARTIAL) PartialBanner()
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val columns = columnsFor(maxWidth.value)
-                LaunchedEffect(columns) { model.setColumns(columns) }
+                val width = maxWidth.value
+                LaunchedEffect(width) { model.setWidth(width) }
 
                 CompositionLocalProvider(LocalThumbnails provides model.thumbnails) {
                     when {
-                        openFolder != null -> FolderGrid(model, openFolder, columns)
+                        openFolder != null -> FolderGrid(model, openFolder, width)
                         tab == Tab.FOLDERS -> Folders(model)
-                        tab == Tab.FAVORITES -> FavoritesGrid(model, columns)
-                        else -> TimelineGrid(model, columns)
+                        tab == Tab.FAVORITES -> FavoritesGrid(model, width)
+                        else -> TimelineGrid(model, width)
                     }
                 }
             }
@@ -183,30 +190,30 @@ private fun openFolderTitle(model: GalleryViewModel, folder: Source.InFolder): S
 }
 
 @Composable
-private fun TimelineGrid(model: GalleryViewModel, columns: Int) {
+private fun TimelineGrid(model: GalleryViewModel, width: Float) {
     val grid by model.timeline.collectAsStateWithLifecycle()
     val empty = if (grid?.allHidden == true) R.string.timeline_all_hidden else R.string.timeline_empty
-    Grid(model, grid, columns, model.timelinePosition, empty)
+    Grid(model, grid, width, model.timelinePosition, empty)
 }
 
 @Composable
-private fun FolderGrid(model: GalleryViewModel, folder: Source.InFolder, columns: Int) {
+private fun FolderGrid(model: GalleryViewModel, folder: Source.InFolder, width: Float) {
     val grid by model.folderTimeline.collectAsStateWithLifecycle()
     // Until the folder that was just opened is ready, the one before is still there.
-    Grid(model, grid?.takeIf { it.source == folder }, columns, model.folderPosition, R.string.folder_empty)
+    Grid(model, grid?.takeIf { it.source == folder }, width, model.folderPosition, R.string.folder_empty)
 }
 
 @Composable
-private fun FavoritesGrid(model: GalleryViewModel, columns: Int) {
+private fun FavoritesGrid(model: GalleryViewModel, width: Float) {
     val grid by model.favoriteTimeline.collectAsStateWithLifecycle()
-    Grid(model, grid, columns, model.favoritesPosition, R.string.favorites_empty)
+    Grid(model, grid, width, model.favoritesPosition, R.string.favorites_empty)
 }
 
 @Composable
 private fun Grid(
     model: GalleryViewModel,
     grid: GridModel?,
-    columns: Int,
+    width: Float,
     position: GridPosition,
     emptyText: Int,
 ) {
@@ -222,8 +229,9 @@ private fun Grid(
             Empty(emptyText)
         }
         // Just turned, the timeline is still cut for the old width. Laid out, it could end up
-        // shorter than the place the list is at, and that place would be lost.
-        grid.columns != columns -> Unit
+        // shorter than the place the list is at, and that place would be lost. In another size of the
+        // tiles, the old grid stays until the new one is there.
+        grid.cut.widthDp != width -> Unit
         else -> {
             LaunchedEffect(grid.version) { model.keepSelection(grid.version) }
             Snapshot.withoutReadObservation { position.follow(grid) }
@@ -237,7 +245,7 @@ private fun Grid(
             }
             MediaGrid(
                 timeline = grid.timeline,
-                columns = grid.columns,
+                columns = grid.cut.columns,
                 listState = position.list,
                 favorites = favorites,
                 today = calendar.today,
@@ -245,6 +253,8 @@ private fun Grid(
                 onOpen = { model.openViewer(grid, it) },
                 selection = model.selectionFor(grid.version),
                 onSelect = { model.select(it, grid.version) },
+                perRow = model::perRowNow,
+                onPerRow = model::setPerRow,
                 version = grid.version,
                 complete = grid.complete,
             )
@@ -323,10 +333,14 @@ private fun TopBar(
     /** Whether the open folder is hidden, null if there is none. */
     folderHidden: Boolean?,
     onFolderHidden: (Boolean) -> Unit,
+    /** The size of the tiles, null until it is read. */
+    perRow: Int?,
+    onPerRow: (Int) -> Unit,
     onTrash: () -> Unit,
     onMediaAccess: () -> Unit,
 ) {
     var menu by rememberSaveable { mutableStateOf(false) }
+    var sizes by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
     var licenses by rememberSaveable { mutableStateOf(false) }
     TopRow {
@@ -347,6 +361,15 @@ private fun TopBar(
                         },
                     )
                 }
+                if (perRow != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.per_row)) },
+                        onClick = {
+                            menu = false
+                            sizes = true
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.trash)) },
                     onClick = {
@@ -364,8 +387,42 @@ private fun TopBar(
             }
         }
     }
+    if (sizes && perRow != null) {
+        PerRowDialog(perRow, onDismiss = { sizes = false }) {
+            sizes = false
+            onPerRow(it)
+        }
+    }
     if (about) AboutDialog(onDismiss = { about = false }, onMediaAccess, onLicenses = { licenses = true })
     if (licenses) LicensesDialog(onDismiss = { licenses = false })
+}
+
+/** The size of the tiles to choose from, for everyone who cannot or does not want to use two fingers. */
+@Composable
+private fun PerRowDialog(perRow: Int, onDismiss: () -> Unit, onChoose: (Int) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.per_row)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup()) {
+                for (count in PER_ROW) {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .selectable(count == perRow, role = Role.RadioButton) { onChoose(count) }
+                            .heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // The row takes the tap and says whether it is chosen.
+                        RadioButton(selected = count == perRow, onClick = null)
+                        Text(count.toString(), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
 }
 
 /** The row at the top of a screen, below the system's bar. */
