@@ -1,5 +1,6 @@
 package eu.cleargallery.app
 
+import android.os.SystemClock
 import eu.cleargallery.app.core.Change
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
@@ -43,8 +44,11 @@ data class ChangeMessage(
     val note: ChangeNote? = null,
 ) : Message
 
-/** How far a running change is. */
-data class Progress(val kind: ChangeKind, val done: Int, val total: Int)
+/**
+ * How far a running change is. [startedAt] is when Android had agreed to it, on the clock of
+ * [ChangeHolder]. It tells one change from the next.
+ */
+data class Progress(val kind: ChangeKind, val done: Int, val total: Int, val startedAt: Long)
 
 /**
  * Changing where items are and what they are called, and copying them, as the user sees it: with
@@ -62,6 +66,7 @@ class ChangeHolder(
     private val deselect: suspend (List<MediaItem>) -> Unit,
     private val changed: () -> Unit,
     private val worker: CoroutineContext = Dispatchers.Default,
+    private val clock: () -> Long = SystemClock::uptimeMillis,
 ) {
     private val _progress = MutableStateFlow<Progress?>(null)
 
@@ -179,8 +184,14 @@ class ChangeHolder(
         request?.cancel()
     }
 
-    private fun progressOf(kind: ChangeKind, total: Int): (Int) -> Unit =
-        { _progress.value = Progress(kind, it, total) }
+    /** What passes the progress of one change on. It begins with the first report. */
+    private fun progressOf(kind: ChangeKind, total: Int): (Int) -> Unit {
+        var startedAt: Long? = null
+        return { done ->
+            val start = startedAt ?: clock().also { startedAt = it }
+            _progress.value = Progress(kind, done, total, start)
+        }
+    }
 
     /**
      * Runs [work], which reports to [progress], in a job of its own, so that [cancel] leaves the rest

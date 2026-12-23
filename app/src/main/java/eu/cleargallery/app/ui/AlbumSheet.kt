@@ -45,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -142,6 +143,10 @@ private fun PlacementRow(selected: Placement, mayMove: Boolean, onSelect: (Place
                     inactiveContainerColor = colors.raised,
                     inactiveContentColor = colors.body,
                     inactiveBorderColor = colors.mark,
+                    // Only what is not chosen can be blocked.
+                    disabledInactiveContainerColor = colors.raised,
+                    disabledInactiveContentColor = colors.body.copy(alpha = 0.6f),
+                    disabledInactiveBorderColor = colors.mark.copy(alpha = 0.4f),
                 ),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(placement.label)) }
@@ -231,7 +236,9 @@ private fun NewAlbumDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
         onValueChange = { name = it },
         problem = problem,
         canConfirm = problem == null,
-        onConfirm = { onCreate(name.text) },
+        // Asked of the text as it is now, which can be newer than what is on screen.
+        onConfirm = { if (nameProblem(name.text) == null) onCreate(name.text) },
         onDismiss = onDismiss,
+        capitalization = KeyboardCapitalization.Sentences,
     )
 }

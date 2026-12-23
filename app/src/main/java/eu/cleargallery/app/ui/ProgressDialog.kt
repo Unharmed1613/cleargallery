@@ -1,5 +1,6 @@
 package eu.cleargallery.app.ui
 
+import android.os.SystemClock
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,14 +21,19 @@ import kotlinx.coroutines.delay
 /** What is done sooner shows no dialog, which would only flash. */
 private const val PATIENCE_MS = 500L
 
+/** How long a change that began at [startedAt] still goes without a dialog. */
+internal fun patienceLeft(startedAt: Long, now: Long): Long = (startedAt + PATIENCE_MS - now).coerceAtLeast(0)
+
 /** How far a long change is, and the way to stop it. */
 @Composable
 fun ProgressDialog(model: GalleryViewModel) {
     val running by model.progress.collectAsStateWithLifecycle()
     val progress = running ?: return
-    var late by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(PATIENCE_MS)
+    val startedAt = progress.startedAt
+    // From the start of the change, so that turning the phone neither hides the dialog nor puts it off.
+    var late by remember(startedAt) { mutableStateOf(patienceLeft(startedAt, SystemClock.uptimeMillis()) == 0L) }
+    LaunchedEffect(startedAt) {
+        delay(patienceLeft(startedAt, SystemClock.uptimeMillis()))
         late = true
     }
     if (!late) return

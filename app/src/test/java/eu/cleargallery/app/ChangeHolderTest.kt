@@ -101,6 +101,9 @@ class ChangeHolderTest {
         val dismissed = mutableListOf<Message>()
         val deselected = mutableListOf<List<Long>>()
         var changed = 0
+
+        /** What the clock shows. */
+        var now = 0L
         private val messenger = Messenger(scope.backgroundScope) { message ->
             said += message
             val tap = CompletableDeferred<Boolean>().also { taps += it }
@@ -119,6 +122,7 @@ class ChangeHolderTest {
             deselect = { items -> deselected += items.map { it.id } },
             changed = { changed++ },
             worker = EmptyCoroutineContext,
+            clock = { now },
         )
 
         /** Follows the library for both, as in the app. */
@@ -304,7 +308,7 @@ class ChangeHolderTest {
         // Android's own question is on screen.
         assertNull(screen.holder.progress.value)
         access.waiting!!.complete(Unit)
-        assertEquals(listOf(Progress(ChangeKind.MOVED, 0, 2), Progress(ChangeKind.MOVED, 1, 2)), seen)
+        assertEquals(listOf(Progress(ChangeKind.MOVED, 0, 2, startedAt = 0), Progress(ChangeKind.MOVED, 1, 2, startedAt = 0)), seen)
         assertNull(screen.holder.progress.value)
     }
 
@@ -458,11 +462,30 @@ class ChangeHolderTest {
         assertEquals(emptyList<Any>(), screen.deselected)
     }
 
+    @Test fun eachActionHasOneStartOfItsOwn() = test {
+        val screen = Screen(this)
+        val seen = mutableListOf<Long?>()
+        val access = Access().apply { waiting = CompletableDeferred() }
+        access.apply = {
+            seen += screen.holder.progress.value?.startedAt
+            screen.now += 100
+            true
+        }
+        screen.move(two, access)
+        // The time Android's question takes does not count.
+        screen.now = 1_000
+        access.waiting!!.complete(Unit)
+        assertEquals(listOf<Long?>(1_000, 1_000), seen)
+        screen.now = 5_000
+        screen.move(two, access)
+        assertEquals(listOf<Long?>(5_000, 5_000), seen.drop(2))
+    }
+
     @Test fun copyingShowsItsProgress() = test {
         val screen = Screen(this)
         val seen = mutableListOf<Progress?>()
         screen.copy(two, Access().apply { copyItem = { seen += screen.holder.progress.value } })
-        assertEquals(listOf(Progress(ChangeKind.COPIED, 0, 2), Progress(ChangeKind.COPIED, 1, 2)), seen)
+        assertEquals(listOf(Progress(ChangeKind.COPIED, 0, 2, startedAt = 0), Progress(ChangeKind.COPIED, 1, 2, startedAt = 0)), seen)
     }
 
     @Test fun aCopyWhileAMoveIsRunningIsIgnored() = test {
