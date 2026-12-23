@@ -348,18 +348,8 @@ private fun Tile(
         }
         if (badge != null) {
             Badge(Modifier.align(Alignment.BottomStart)) {
-                val style = MaterialTheme.typography.labelSmall
-                Text(
-                    badge.short,
-                    color = Color.White,
-                    style = style,
-                    maxLines = 1,
-                    softWrap = false,
-                    // In large letters a small tile is too narrow: smaller, but never cut off.
-                    autoSize = TextAutoSize.StepBased(minFontSize = 4.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
-                    // The description of the tile says it.
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
+                // The description of the tile says it.
+                BadgeText(badge.short)
             }
         }
         if (item.kind == Kind.VIDEO) {
@@ -368,13 +358,8 @@ private fun Tile(
                 Symbol(R.drawable.ic_play)
                 // Unknown for a broken file.
                 if (showsDuration(item.durationMs, ownBadge = badge != null, selecting = selected != null)) {
-                    Text(
-                        DateUtils.formatElapsedTime(item.durationMs / 1000),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        // The description of the tile says what it is.
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
+                    // The description of the tile says what it is.
+                    BadgeText(DateUtils.formatElapsedTime(item.durationMs / 1000))
                 }
             }
         }
@@ -407,6 +392,21 @@ private fun Badge(modifier: Modifier, content: @Composable () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) { content() }
+}
+
+/** The words of a badge, not read out. In large letters a small tile is too narrow: smaller, but one line. */
+@Composable
+private fun BadgeText(text: String) {
+    val style = MaterialTheme.typography.labelSmall
+    Text(
+        text,
+        color = Color.White,
+        style = style,
+        maxLines = 1,
+        softWrap = false,
+        autoSize = TextAutoSize.StepBased(minFontSize = 4.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
+        modifier = Modifier.clearAndSetSemantics {},
+    )
 }
 
 @Composable
