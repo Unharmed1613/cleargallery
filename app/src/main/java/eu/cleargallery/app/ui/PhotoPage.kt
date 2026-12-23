@@ -67,7 +67,7 @@ fun PhotoPage(media: PageMedia, away: Boolean, description: String, onTap: () ->
 
     // A file that was written again is read again.
     key(media.modifiedAt) {
-        var inParts by remember { mutableStateOf(true) }
+        var inParts by remember { mutableStateOf(media.bytes?.let(::fitsInHeap) ?: true) }
         if (inParts) {
             TiledPhoto(media, zoomable, description, onTap) { inParts = false }
         } else {
@@ -88,14 +88,9 @@ private fun TiledPhoto(
     val thumbnails = if (media.item != null) LocalThumbnails.current else null
     // Taken once: another preview would be another source.
     val preview = remember { media.item?.let { thumbnails?.cached(it) }?.asImageBitmap() }
-    val resolver = LocalContext.current.contentResolver
     val failed by rememberUpdatedState(onUnsupported)
     val source = remember {
-        val file = if (media.item != null) {
-            SubSamplingImageSource.contentUri(media.uri, preview)
-        } else {
-            ForeignSource { foreignBytes(resolver, media.uri) }
-        }
+        val file = media.bytes?.let(::ForeignSource) ?: SubSamplingImageSource.contentUri(media.uri, preview)
         GuardedSource(file) {
             Log.w(TAG, "A part of item ${media.id} cannot be read: ${it.javaClass.simpleName}")
             failed()
@@ -184,8 +179,7 @@ private fun WholePhoto(
 ) {
     val resolver = LocalContext.current.contentResolver
     val decoded by produceState<Decoded?>(null) {
-        val reads = if (media.item != null) Dispatchers.IO else ForeignReads
-        value = Decoded(withContext(reads) { decode(resolver, media) })
+        value = Decoded(withContext(Dispatchers.IO) { decode(resolver, media) })
     }
     val bitmap = decoded?.bitmap
     if (bitmap != null) {
@@ -233,7 +227,8 @@ private fun Still(media: PageMedia) {
 
 /** The whole picture, at most [MAX_SIDE] long. Null if the file is broken, gone or too much. */
 private fun decode(resolver: ContentResolver, media: PageMedia): Bitmap? = try {
-    ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, media.uri)) { decoder, info, _ ->
+    val source = media.bytes?.let(ImageDecoder::createSource) ?: ImageDecoder.createSource(resolver, media.uri)
+    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
         val side = maxOf(info.size.width, info.size.height)
         if (side > MAX_SIDE) decoder.setTargetSampleSize((side + MAX_SIDE - 1) / MAX_SIDE)
     }

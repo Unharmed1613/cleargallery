@@ -59,31 +59,21 @@ import eu.cleargallery.app.ui.BAR
 import eu.cleargallery.app.ui.BAR_HEIGHT
 import eu.cleargallery.app.ui.BarImage
 import eu.cleargallery.app.ui.ForeignReads
+import eu.cleargallery.app.ui.MAX_FOREIGN_BYTES
+import eu.cleargallery.app.ui.MemoryStore
 import eu.cleargallery.app.ui.PageMedia
 import eu.cleargallery.app.ui.PhotoPage
 import eu.cleargallery.app.ui.SystemBars
 import eu.cleargallery.app.ui.VideoPage
 import eu.cleargallery.app.ui.VideoPlayback
-import eu.cleargallery.app.ui.kindOf
 import eu.cleargallery.app.ui.leavable
+import eu.cleargallery.app.ui.openForeign
+import eu.cleargallery.app.ui.readForeign
 import eu.cleargallery.app.ui.theme.ClearGalleryTheme
-import java.io.FileNotFoundException
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "OpenActivity"
-
-private const val URI = "uri"
-private const val TYPE = "type"
-
-/** How long the other app may take to tell the type. After that, what the sender calls it counts. */
-private const val TYPE_MS = 10_000L
 
 /** What is there sooner shows no sign of loading, which would only flash. */
 private const val PATIENCE_MS = 500L
@@ -99,8 +89,8 @@ class OpenActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // After turning the phone, or after the process was ended, the model knows better: this
-        // intent can be older than the file on screen.
-        if (!model.hasFile) open(intent, if (Build.VERSION.SDK_INT >= 35) initialCaller else null)
+        // intent can be older than the file on screen, and what has been read is not read again.
+        if (!model.file.isSet) open(intent, if (Build.VERSION.SDK_INT >= 35) initialCaller else null)
         setContent {
             ClearGalleryTheme { OpenScreen(model, onBack = ::finish) }
         }
@@ -163,120 +153,69 @@ internal fun mayShow(granted: Boolean, senderCouldRead: Boolean?, claimsGrant: B
 /** Whether [authority] is MediaStore, the one place the gallery has a permission for. "10@media" is that of user 10. */
 internal fun isMediaStore(authority: String?): Boolean = authority?.substringAfterLast('@') == MediaStore.AUTHORITY
 
-/**
- * The kind of a file of another app, null if it has none that can be shown or does not [open].
- * [sentType] is what the sender calls it, for a provider that does not know or does not answer.
- * Opening takes as long as it takes: the file may have to come from a server first.
- */
-internal suspend fun openedKind(
-    sentType: String?,
-    getType: suspend () -> String?,
-    open: suspend () -> Unit,
-    reads: CoroutineDispatcher,
-    onFailure: (Exception) -> Unit,
-): Kind? = try {
-    val type = withTimeoutOrNull(TYPE_MS) {
-        try {
-            reads.leavable(getType)
-        } catch (e: Exception) {
-            // Out of time, or nobody waits any more.
-            currentCoroutineContext().ensureActive()
-            onFailure(e)
-            null
-        }
-    }
-    val kind = kindOf(type) ?: kindOf(sentType)
-    if (kind != null) reads.leavable(open)
-    kind
-} catch (e: Exception) {
-    currentCoroutineContext().ensureActive()
-    onFailure(e)
-    null
-}
-
 /** What [OpenActivity] shows. */
-sealed interface Opened {
-    data object Loading : Opened
-    data object Failed : Opened
-    class Shown(val media: PageMedia, val kind: Kind) : Opened
-}
+internal class OpenPage(val media: PageMedia, val kind: Kind)
 
-/** Keeps the file and its video while the phone is turned, and the file also when the process is ended. */
-class OpenViewModel(
-    application: Application,
-    private val saved: SavedStateHandle,
-) : AndroidViewModel(application) {
+/** Keeps the file and its video while the phone is turned, and the address also when the process is ended. */
+class OpenViewModel(application: Application, saved: SavedStateHandle) : AndroidViewModel(application) {
     private val resolver = application.contentResolver
     val video = VideoPlayback(application)
-
-    var opened by mutableStateOf<Opened>(Opened.Loading)
-        private set
-
-    /** Whether a file was handed over, also one that must not be shown. */
-    val hasFile: Boolean get() = URI in saved
-
-    private var loading: Job? = null
 
     /** Counts the files, so that each is a page of its own, also the same one sent again. */
     private var count = 0L
 
-    init {
-        if (hasFile) load()
-    }
+    internal val file = OpenHolder(saved, viewModelScope, ::read)
 
     /** Shows the file at [uri] in place of the one before. Null stands for one that must not be shown. */
     fun open(uri: Uri?, type: String?) {
-        saved[TYPE] = type
-        saved[URI] = uri
-        load()
-    }
-
-    private fun load() {
-        loading?.cancel()
         video.release()
-        val uri: Uri? = saved[URI]
-        val sentType: String? = saved[TYPE]
-        if (uri == null) {
-            opened = Opened.Failed
-            return
-        }
-        opened = Opened.Loading
-        val id = ++count
-        loading = viewModelScope.launch {
-            val signal = CancellationSignal()
-            val kind = try {
-                openedKind(
-                    sentType,
-                    getType = { resolver.getType(uri) },
-                    open = {
-                        val file = resolver.openAssetFileDescriptor(uri, "r", signal)
-                        (file ?: throw FileNotFoundException()).close()
-                    },
-                    reads = ForeignReads,
-                    // Neither the address nor the message, which can hold the name of the file.
-                    onFailure = { Log.w(TAG, "A file cannot be read: ${it.javaClass.simpleName}") },
-                )
-            } catch (e: CancellationException) {
-                // The user has left or opened another file.
-                signal.cancel()
-                throw e
-            }
-            opened = if (kind == null) Opened.Failed else Opened.Shown(PageMedia(id, uri, 0, null), kind)
+        file.open(uri, type)
+    }
+
+    private suspend fun read(uri: Uri, sentType: String?): OpenPage? {
+        val signal = CancellationSignal()
+        try {
+            return openedFile(
+                sentType,
+                getType = { resolver.getType(uri) },
+                open = { kind ->
+                    val bytes = when (kind) {
+                        Kind.PHOTO ->
+                            readForeign(MemoryStore(), MAX_FOREIGN_BYTES) { openForeign(resolver, uri, signal) }
+                        // The player reads it itself. This only tells whether it can be opened.
+                        Kind.VIDEO -> {
+                            ForeignReads.leavable { openForeign(resolver, uri, signal).input.close() }
+                            null
+                        }
+                    }
+                    OpenPage(PageMedia(++count, uri, 0, null, bytes), kind)
+                },
+                reads = ForeignReads,
+                // Neither the address nor the message, which can hold the name of the file.
+                onFailure = { Log.w(TAG, "A file cannot be read: ${it.javaClass.simpleName}") },
+            )
+        } catch (e: CancellationException) {
+            // The user has left or opened another file.
+            signal.cancel()
+            throw e
         }
     }
 
-    override fun onCleared() = video.release()
+    override fun onCleared() {
+        video.release()
+        file.close()
+    }
 }
 
 /** The photo or video on black, with only the way back above it. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OpenScreen(model: OpenViewModel, onBack: () -> Unit) {
-    val opened = model.opened
-    val shown = opened as? Opened.Shown
-    var barHidden by rememberSaveable(shown?.media?.id) { mutableStateOf(false) }
+    val opened = model.file.opened
+    val page = (opened as? Opened.Shown)?.file
+    var barHidden by rememberSaveable(page?.media?.id) { mutableStateOf(false) }
     // Without a picture there is nothing to tap to get the bar back.
-    val bar = shown == null || !barHidden
+    val bar = page == null || !barHidden
     SystemBars(visible = bar)
 
     // The bar keeps its room also while the system hides its own, so nothing jumps.
@@ -295,13 +234,14 @@ private fun OpenScreen(model: OpenViewModel, onBack: () -> Unit) {
                 modifier = Modifier.windowInsetsPadding(belowBar).padding(32.dp),
             )
 
-            is Opened.Shown -> key(opened.media.id) {
+            is Opened.Shown -> key(opened.file.media.id) {
+                val media = opened.file.media
                 val toggle = { barHidden = !barHidden }
-                when (opened.kind) {
+                when (opened.file.kind) {
                     Kind.PHOTO ->
-                        PhotoPage(opened.media, away = false, stringResource(R.string.kind_photo), toggle)
+                        PhotoPage(media, away = false, stringResource(R.string.kind_photo), toggle)
                     Kind.VIDEO ->
-                        VideoPage(opened.media, model.video, bar, belowBar, stringResource(R.string.kind_video), toggle)
+                        VideoPage(media, model.video, bar, belowBar, stringResource(R.string.kind_video), toggle)
                 }
             }
         }

@@ -3,23 +3,33 @@ package eu.cleargallery.app.ui
 import android.content.ContentResolver
 import android.net.Uri
 import android.os.CancellationSignal
+import android.system.Os
+import android.system.OsConstants
+import java.io.FileDescriptor
+import java.io.FileInputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
-import kotlin.coroutines.cancellation.CancellationException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import me.saket.telephoto.subsamplingimage.SubSamplingImageSource
 import me.saket.telephoto.subsamplingimage.internal.ImageRegionDecoder
 import okio.Buffer
-import okio.source
 
 /** How many reads from other apps run at once. The rest waits. */
 internal const val FOREIGN_READS = 4
+
+/** No photo of another app is read any further, so that a stream without an end does not fill the memory. */
+internal const val MAX_FOREIGN_BYTES = 256 * 1024 * 1024L
+
+private const val CHUNK = 64 * 1024
 
 /**
  * The only threads that wait for other apps. Such an app can let a read hang for as long as it likes,
@@ -40,46 +50,108 @@ internal suspend fun <T> CoroutineDispatcher.leavable(block: suspend () -> T): T
     }
 }
 
-/** The whole file at [uri] of another app, for a photo that is shown in parts. */
-internal suspend fun foreignBytes(resolver: ContentResolver, uri: Uri): Buffer {
-    val signal = CancellationSignal()
+/** An open file of another app. [announced] is the size it claims to have, negative if it does not say. */
+internal class ForeignFile(val announced: Long, val input: InputStream)
+
+/** [signal] stops an app that listens to it, for example one that is still fetching the file. */
+internal fun openForeign(resolver: ContentResolver, uri: Uri, signal: CancellationSignal): ForeignFile {
+    val file = resolver.openAssetFileDescriptor(uri, "r", signal) ?: throw FileNotFoundException()
     try {
-        // Larger ones are decoded as a whole, which needs no copy of the file.
-        return foreignBytes(limit = Runtime.getRuntime().maxMemory() / 4) {
-            resolver.openAssetFileDescriptor(uri, "r", signal)?.createInputStream() ?: throw FileNotFoundException()
-        }
-    } catch (e: CancellationException) {
-        signal.cancel()
+        return ForeignFile(file.length, file.createInputStream())
+    } catch (e: IOException) {
+        file.close()
         throw e
     }
 }
 
-/** What the stream from [open] holds. More than [limit] bytes are an [IOException]. */
-internal suspend fun foreignBytes(limit: Long, open: () -> InputStream): Buffer = ForeignReads.leavable {
-    open().source().use { source ->
-        val bytes = Buffer()
-        while (source.read(bytes, CHUNK) != -1L) {
-            // Nobody may be waiting any more.
-            currentCoroutineContext().ensureActive()
-            if (bytes.size > limit) throw IOException("Too large to keep in memory")
+/** Takes in a file piece by piece. */
+internal interface Store<T> {
+    fun write(bytes: ByteArray, count: Int)
+
+    /** All that was written. */
+    fun finish(): T
+
+    /** Gives the memory free, also while another thread still reads. What it writes later is dropped. */
+    fun discard()
+}
+
+/**
+ * Reads the file from [open] into [store]. An empty one and one of more than [limit] bytes are an
+ * [IOException]. When the caller leaves, the thread is free as soon as the call it waits in returns,
+ * and what was read so far is given up at once.
+ */
+internal suspend fun <T> readForeign(store: Store<T>, limit: Long, open: () -> ForeignFile): T = try {
+    ForeignReads.leavable {
+        val file = open()
+        file.input.use { input ->
+            // Only believed where it says too much. What says less is still counted.
+            if (file.announced > limit) throw IOException("Too large")
+            val chunk = ByteArray(CHUNK)
+            var size = 0L
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(chunk)
+                currentCoroutineContext().ensureActive()
+                if (count < 0) break
+                size += count
+                if (size > limit) throw IOException("Too large")
+                store.write(chunk, count)
+            }
+            if (size == 0L) throw IOException("Empty")
         }
-        bytes
+        store.finish()
+    }
+} catch (e: Throwable) {
+    store.discard()
+    throw e
+}
+
+/**
+ * Keeps a file in memory outside the heap of the app, which is too small for large photos. It never is
+ * on the disk, so nothing is left behind, however the app ends.
+ */
+internal class MemoryStore : Store<ByteBuffer> {
+    private var file: FileDescriptor? = Os.memfd_create("photo", OsConstants.MFD_CLOEXEC)
+    private var size = 0L
+
+    @Synchronized
+    override fun write(bytes: ByteArray, count: Int) {
+        val file = file ?: return
+        var done = 0
+        while (done < count) done += Os.write(file, bytes, done, count - done)
+        size += count
+    }
+
+    /** The memory lives as long as the buffer. */
+    @Synchronized
+    override fun finish(): ByteBuffer {
+        val bytes = FileInputStream(file ?: throw IOException("Given up")).channel
+            .map(FileChannel.MapMode.READ_ONLY, 0, size)
+        discard()
+        return bytes
+    }
+
+    @Synchronized
+    override fun discard() {
+        file?.let(Os::close)
+        file = null
     }
 }
 
-private const val CHUNK = 64 * 1024L
+/** Whether a photo can be shown in parts, for which telephoto needs it in the heap for a moment. */
+internal fun fitsInHeap(bytes: ByteBuffer): Boolean = bytes.remaining() <= Runtime.getRuntime().maxMemory() / 4
 
 /**
- * A photo of another app, read in one go by [read] when it is needed. Telephoto would open the address
- * itself, on threads the library shares, so it only gets to see the bytes.
+ * A photo of another app that has been read. Telephoto would open the address again itself, on threads
+ * the library shares, so it only gets to see the bytes.
  */
-internal class ForeignSource(private val read: suspend () -> Buffer) : SubSamplingImageSource {
+internal class ForeignSource(private val bytes: ByteBuffer) : SubSamplingImageSource {
     override val preview = null
 
     override suspend fun decoder() = ImageRegionDecoder.Factory { params ->
-        val bytes = read()
-        val source = SubSamplingImageSource.rawSource({ bytes })
-        // The decoders keep a copy of their own, so the bytes are not needed after this.
-        source.use { it.decoder().create(params) }
+        // A view of its own: reading moves the position.
+        val copy = withContext(Dispatchers.Default) { Buffer().apply { write(bytes.duplicate()) } }
+        // The decoders keep a copy of their own, so this one is not needed after this.
+        SubSamplingImageSource.rawSource({ copy }).use { it.decoder().create(params) }
     }
 }

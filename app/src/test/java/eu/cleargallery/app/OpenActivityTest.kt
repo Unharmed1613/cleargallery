@@ -1,6 +1,7 @@
 package eu.cleargallery.app
 
 import eu.cleargallery.app.core.Kind
+import eu.cleargallery.app.ui.leavable
 import java.io.FileNotFoundException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -28,7 +29,10 @@ class OpenActivityTest {
         sent: String?,
         type: suspend () -> String?,
         open: suspend () -> Unit = {},
-    ): Kind? = openedKind(sent, type, open, StandardTestDispatcher(testScheduler)) { reported += it }
+    ): Kind? {
+        val reads = StandardTestDispatcher(testScheduler)
+        return openedFile(sent, type, { kind -> reads.leavable(open).let { kind } }, reads) { reported += it }
+    }
 
     @Test fun theProviderKnowsTheKindBest() = runTest {
         assertEquals(Kind.VIDEO, kind("image/*", { "video/mp4" }))
