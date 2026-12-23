@@ -64,6 +64,27 @@ class AccessTest {
         assertFalse(isDialogBlocked(rationaleBefore = false, rationaleAfter = false, elapsedMs = 2_000))
     }
 
+    private fun opens(before: Boolean, after: Boolean, ms: Long, unanswered: Boolean) =
+        opensSettings(before, after, ms, unanswered)
+
+    @Test fun aTapThatShowsNothingOpensTheSettings() {
+        assertTrue(opens(before = false, after = false, ms = 40, unanswered = false))
+    }
+
+    @Test fun onASlowPhoneTheSecondTapWithoutAnAnswerOpensTheSettings() {
+        assertFalse(opens(before = false, after = false, ms = 900, unanswered = false))
+        assertTrue(opens(before = false, after = false, ms = 900, unanswered = true))
+    }
+
+    @Test fun aDialogThatWasAnsweredDoesNotLeadToTheSettings() {
+        for (unanswered in listOf(false, true)) {
+            assertFalse(opens(before = false, after = true, ms = 900, unanswered))
+            assertFalse(opens(before = true, after = true, ms = 900, unanswered))
+            // Denied for good just now. The next tap opens them.
+            assertFalse(opens(before = true, after = false, ms = 900, unanswered))
+        }
+    }
+
     @Test fun firstDenialDoesNotBlock() {
         assertFalse(isDialogBlocked(rationaleBefore = false, rationaleAfter = true, elapsedMs = 2_000))
         assertFalse(isDialogBlocked(rationaleBefore = true, rationaleAfter = true, elapsedMs = 40))

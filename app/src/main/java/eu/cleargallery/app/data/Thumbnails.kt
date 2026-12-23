@@ -35,7 +35,7 @@ class Thumbnails(private val resolver: ContentResolver, maxBytes: Int) {
 
     fun cached(item: MediaItem): Bitmap? = cache.get(key(item))?.bitmap
 
-    /** Null if the file is broken or gone. Cancelling the caller cancels the decoding. */
+    /** Null if the file is broken or gone, or memory is short. Cancelling the caller cancels the decoding. */
     suspend fun load(item: MediaItem, sizePx: Int): Bitmap? {
         val key = key(item)
         // A picture that was loaded for a smaller tile is loaded again.
@@ -43,16 +43,31 @@ class Thumbnails(private val resolver: ContentResolver, maxBytes: Int) {
         if (key in broken) return null
         return free.withPermit {
             val signal = CancellationSignal()
-            try {
+            val bitmap = decodedOrNull(
+                onFailure = {
+                    Log.w(TAG, "No thumbnail for item ${item.id}: ${it.javaClass.simpleName}")
+                    // Too little memory says nothing about the file either.
+                    if (it !is OutOfMemoryError) broken += key
+                },
+            ) {
                 cancellable(signal::cancel) { resolver.loadThumbnail(item.uri(), Size(sizePx, sizePx), signal) }
-                    .also { cache.put(key, Entry(it, sizePx)) }
-            } catch (e: Exception) {
-                // A cancelled load says nothing about the file.
-                currentCoroutineContext().ensureActive()
-                Log.w(TAG, "No thumbnail for item ${item.id}: ${e.javaClass.simpleName}")
-                broken += key
-                null
             }
+            bitmap?.also { cache.put(key, Entry(it, sizePx)) }
         }
     }
+}
+
+/** What [decode] returns, null if it fails or runs out of memory. */
+internal suspend fun <T : Any> decodedOrNull(onFailure: (Throwable) -> Unit, decode: suspend () -> T): T? {
+    val failure = try {
+        return decode()
+    } catch (e: Exception) {
+        e
+    } catch (e: OutOfMemoryError) {
+        e
+    }
+    // A cancelled load says nothing about the file.
+    currentCoroutineContext().ensureActive()
+    onFailure(failure)
+    return null
 }

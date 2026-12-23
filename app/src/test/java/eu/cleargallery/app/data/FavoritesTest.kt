@@ -95,7 +95,7 @@ class FavoritesTest {
     private fun kotlinx.coroutines.test.TestScope.matching() =
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { favorites.keepMatched() }
 
-    private suspend fun ids() = favorites.ids.first()
+    private suspend fun ids() = favorites.marked.first().ids
 
     private fun load(list: MediaList) = runBlocking {
         library.value = list

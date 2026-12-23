@@ -8,6 +8,10 @@ A gallery for Android that shows, organizes and shares the photos and videos on 
 A single photo or video on the device.
 _Avoid_: Media, asset, file
 
+**Library** (Mediathek):
+All **Items** on the device as Android keeps track of them. cleargallery reads it and does not own it.
+_Avoid_: Gallery, collection, media store
+
 **Timeline** (Zeitachse):
 All **Items** ordered by the date they were taken, regardless of their **Folder**.
 _Avoid_: Feed, stream, camera roll

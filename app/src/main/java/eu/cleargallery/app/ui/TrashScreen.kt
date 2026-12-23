@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -40,6 +43,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -164,7 +169,8 @@ private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Lo
 @Composable
 private fun Preview(item: MediaItem, onClose: () -> Unit) {
     val description = stringResource(if (item.kind == Kind.VIDEO) R.string.kind_video else R.string.kind_photo)
-    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+    SystemBars(visible = true)
+    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding(), contentAlignment = Alignment.Center) {
         val bitmap = thumbnail(item, STILL_PX)
         if (bitmap != null) {
             Image(bitmap.asImageBitmap(), description, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
@@ -194,8 +200,18 @@ fun MediaAccessOffer(model: GalleryViewModel) {
     AlertDialog(
         // Turning away from the question leaves the items where they are.
         onDismissRequest = { offer.complete(null) },
-        title = { Text(stringResource(R.string.media_offer_title)) },
-        text = { Text(stringResource(R.string.media_offer_text)) },
+        // The title scrolls too: in large letters on a turned phone it alone can fill the dialog.
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    stringResource(R.string.media_offer_title),
+                    color = AlertDialogDefaults.titleContentColor,
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(bottom = 16.dp).semantics { heading() },
+                )
+                Text(stringResource(R.string.media_offer_text))
+            }
+        },
         confirmButton = {
             TextButton(onClick = { offer.complete(true) }) { Text(stringResource(R.string.media_offer_allow)) }
         },

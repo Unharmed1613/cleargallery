@@ -13,8 +13,9 @@
     <string name="back">Back</string>
     <string name="close">Close</string>
     <string name="about">About the app</string>
-    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. All rights reserved.\n\nThe source code is public to read and review. Any other use of the code requires written permission.\n\ncleargallery contains AndroidX, Kotlin and Telephoto libraries, licensed under the Apache License 2.0.\n\nNo ads, no account, no internet access.</string>
+    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. All rights reserved.\n\nThe source code is public to read and review. Any other use of the code requires written permission.\n\ncleargallery contains open source libraries, listed under Licenses.\n\nNo ads, no account, no internet access.</string>
     <string name="source_code">Source code on GitHub</string>
+    <string name="licenses">Licenses</string>
     <string name="no_browser">No app can open this link.</string>
     <string name="today">Today</string>
     <string name="yesterday">Yesterday</string>
@@ -94,5 +95,7 @@
         <item quantity="one">%d item could not be checked. Look in Trash.</item>
         <item quantity="other">%d items could not be checked. Look in Trash.</item>
     </plurals>
+    <string name="library_failed">Your photos and videos cannot be read right now.</string>
+    <string name="try_again">Try again</string>
     <string name="library_changed">The library has changed. Try again.</string>
 </resources>

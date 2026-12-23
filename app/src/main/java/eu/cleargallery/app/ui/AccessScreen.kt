@@ -94,6 +94,14 @@ private const val NO_DIALOG_MS = 500L
 internal fun isDialogBlocked(rationaleBefore: Boolean, rationaleAfter: Boolean, elapsedMs: Long): Boolean =
     !rationaleAfter && (rationaleBefore || elapsedMs < NO_DIALOG_MS)
 
+/**
+ * Whether a tap on the button that changed nothing is to open the settings instead. [unanswered] says
+ * that the tap before may have shown no dialog either: on a slow phone the time alone does not tell,
+ * and the button must not do nothing twice in a row.
+ */
+internal fun opensSettings(rationaleBefore: Boolean, rationaleAfter: Boolean, elapsedMs: Long, unanswered: Boolean): Boolean =
+    !rationaleBefore && !rationaleAfter && (unanswered || isDialogBlocked(false, false, elapsedMs))
+
 /** The permissions behind the dialog. The others have no rationale of their own. */
 internal fun Activity.showsRationale(): Boolean = accessPermissions()
     .filter { it != Manifest.permission.ACCESS_MEDIA_LOCATION }
@@ -107,29 +115,26 @@ internal fun Context.openAppSettings() {
 @Composable
 fun AccessScreen() {
     val activity = checkNotNull(LocalActivity.current)
-    var blocked by rememberSaveable { mutableStateOf(false) }
+    // Whether the last tap may have shown nothing, or the next one will not.
+    var unanswered by rememberSaveable { mutableStateOf(false) }
     var rationaleBefore by rememberSaveable { mutableStateOf(false) }
     var askedAt by rememberSaveable { mutableLongStateOf(0L) }
 
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
-        // An empty result means the request was interrupted, not answered.
-        if (result.isEmpty() || mediaAccess(activity) != Access.NONE) return@rememberLauncherForActivityResult
+        if (mediaAccess(activity) != Access.NONE) return@rememberLauncherForActivityResult
         val elapsed = SystemClock.elapsedRealtime() - askedAt
         val rationaleAfter = activity.showsRationale()
-        blocked = isDialogBlocked(rationaleBefore, rationaleAfter, elapsed)
-        // No dialog appeared, so this tap would otherwise do nothing.
-        if (blocked && !rationaleBefore) activity.openAppSettings()
+        // An empty result means the request was interrupted, not answered.
+        val open = if (result.isEmpty()) unanswered else opensSettings(rationaleBefore, rationaleAfter, elapsed, unanswered)
+        unanswered = result.isEmpty() || !rationaleAfter
+        if (open) activity.openAppSettings()
     }
 
     AccessContent(
         onAllow = {
-            if (blocked) {
-                activity.openAppSettings()
-            } else {
-                rationaleBefore = activity.showsRationale()
-                askedAt = SystemClock.elapsedRealtime()
-                request.launch(accessPermissions())
-            }
+            rationaleBefore = activity.showsRationale()
+            askedAt = SystemClock.elapsedRealtime()
+            request.launch(accessPermissions())
         },
     )
 }

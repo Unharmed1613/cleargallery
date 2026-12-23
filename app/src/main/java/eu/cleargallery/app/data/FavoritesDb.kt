@@ -26,10 +26,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -126,8 +124,6 @@ class Favorites internal constructor(private val dao: FavoritesDao, private val 
         val find = lookUp(stored.map { it.favorite }, list.items, holds(stored.firstOrNull()?.version, list))
         Marked(list, stored.mapNotNullTo(HashSet()) { find(it.favorite)?.id })
     }.flowOn(Dispatchers.Default)
-
-    val ids: Flow<Set<Long>> = marked.map { it.ids }.distinctUntilChanged()
 
     /** [set] in [scope]. A failure is only reported: the hearts show what is stored in any case. */
     fun launchSet(

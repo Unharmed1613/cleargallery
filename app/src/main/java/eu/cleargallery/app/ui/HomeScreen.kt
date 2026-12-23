@@ -27,6 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -47,6 +49,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -75,7 +79,9 @@ import eu.cleargallery.app.Tab
 import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.ui.theme.LocalClearColors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val SOURCE_CODE = "https://github.com/Unharmed1613/cleargallery"
 
@@ -197,7 +203,9 @@ private fun Grid(
 ) {
     val calendar by model.calendar.collectAsStateWithLifecycle()
     val favorites by model.favoriteIds.collectAsStateWithLifecycle()
+    val failed by model.failed.collectAsStateWithLifecycle()
     when {
+        failed && (grid == null || grid.timeline.items.isEmpty() && !grid.complete) -> Failed(model::readAgain)
         grid == null || grid.timeline.items.isEmpty() && !grid.complete -> Loading()
         grid.timeline.items.isEmpty() -> {
             // No grid is left to drop what has vanished from the selection.
@@ -237,7 +245,9 @@ private fun Grid(
 private fun Folders(model: GalleryViewModel) {
     val list by model.folders.collectAsStateWithLifecycle()
     val folders = list?.folders
+    val failed by model.failed.collectAsStateWithLifecycle()
     when {
+        failed && (folders == null || folders.isEmpty() && list?.complete == false) -> Failed(model::readAgain)
         folders == null || folders.isEmpty() && list?.complete == false -> Loading()
         folders.isEmpty() -> Empty(R.string.folders_empty)
         else -> FoldersScreen(folders, model.foldersState, list?.cardNames.orEmpty()) {
@@ -257,6 +267,29 @@ internal fun Loading() {
     }
 }
 
+/** Stands in for an area while nothing of the library could be read. */
+@Composable
+private fun Failed(onRetry: () -> Unit) {
+    val colors = LocalClearColors.current
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                stringResource(R.string.library_failed),
+                color = colors.body,
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+            )
+            TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.try_again), color = colors.mark)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun Empty(text: Int) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -273,6 +306,7 @@ internal fun Empty(text: Int) {
 private fun TopBar(title: String, onBack: (() -> Unit)?, onTrash: () -> Unit, onMediaAccess: () -> Unit) {
     var menu by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
+    var licenses by rememberSaveable { mutableStateOf(false) }
     TopRow {
         if (onBack != null) {
             IconButton(onClick = onBack) { BarIcon(R.drawable.ic_back, R.string.back) }
@@ -298,7 +332,8 @@ private fun TopBar(title: String, onBack: (() -> Unit)?, onTrash: () -> Unit, on
             }
         }
     }
-    if (about) AboutDialog(onDismiss = { about = false }, onMediaAccess = onMediaAccess)
+    if (about) AboutDialog(onDismiss = { about = false }, onMediaAccess, onLicenses = { licenses = true })
+    if (licenses) LicensesDialog(onDismiss = { licenses = false })
 }
 
 /** The row at the top of a screen, below the system's bar. */
@@ -453,7 +488,7 @@ private fun PartialBanner() {
 }
 
 @Composable
-private fun AboutDialog(onDismiss: () -> Unit, onMediaAccess: () -> Unit) {
+private fun AboutDialog(onDismiss: () -> Unit, onMediaAccess: () -> Unit, onLicenses: () -> Unit) {
     val context = LocalContext.current
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     val noBrowser = stringResource(R.string.no_browser)
@@ -475,10 +510,41 @@ private fun AboutDialog(onDismiss: () -> Unit, onMediaAccess: () -> Unit) {
                 ) {
                     Text(stringResource(R.string.source_code))
                 }
+                TextButton(onClick = onLicenses, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(stringResource(R.string.licenses))
+                }
                 // Android 11 has no such access.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     TextButton(onClick = onMediaAccess, modifier = Modifier.heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.media_access))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
+}
+
+/** The libraries in the app with the texts of their licenses, from a file of its own. */
+@Composable
+private fun LicensesDialog(onDismiss: () -> Unit) {
+    val resources = LocalResources.current
+    val paragraphs by produceState(emptyList<String>()) {
+        value = withContext(Dispatchers.IO) {
+            resources.openRawResource(R.raw.licenses).bufferedReader().use { it.readText() }.trim().split("\n\n")
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.licenses)) },
+        text = {
+            LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(paragraphs) { paragraph ->
+                    val title = paragraph.removePrefix("# ")
+                    if (title == paragraph) {
+                        Text(paragraph)
+                    } else {
+                        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }

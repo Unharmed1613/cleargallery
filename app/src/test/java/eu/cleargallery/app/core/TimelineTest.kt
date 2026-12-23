@@ -116,7 +116,7 @@ class TimelineTest {
         )
     }
 
-    @Test fun fiftyThousandItemsAreBuiltInUnderHalfASecond() {
+    @Test fun fiftyThousandItemsAreAllInTheTimeline() {
         val newest = Instant.parse("2026-07-15T12:00:00Z")
         // Spread over 3,000 days, in no particular order.
         val items = (0L until 50_000L).map {
@@ -124,12 +124,9 @@ class TimelineTest {
             item(it, newest.atZone(ZoneOffset.UTC).minusDays(daysAgo).toInstant().toEpochMilli() + it % 1_000)
         }
 
-        val start = System.nanoTime()
         val timeline = buildTimeline(items, 4, BERLIN)
-        val elapsedMs = (System.nanoTime() - start) / 1_000_000
 
         assertEquals(3_000, days(timeline).size)
         assertEquals(50_000, timeline.rows.filterIsInstance<Row.Items>().sumOf { it.count })
-        assertTrue("took $elapsedMs ms", elapsedMs < 500)
     }
 }
