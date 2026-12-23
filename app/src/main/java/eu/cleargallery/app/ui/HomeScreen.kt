@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -218,6 +219,8 @@ private fun Grid(
         else -> {
             LaunchedEffect(grid.version) { model.keepSelection(grid.version) }
             Snapshot.withoutReadObservation { position.follow(grid) }
+            // The app counts as started once the first rows are laid out, with pictures or placeholders.
+            ReportDrawnWhen { position.list.layoutInfo.totalItemsCount > 0 }
             model.reveal?.let { item ->
                 LaunchedEffect(item, grid) {
                     position.reveal(grid, item)
