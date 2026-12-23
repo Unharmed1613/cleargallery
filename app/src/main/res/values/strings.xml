@@ -143,6 +143,9 @@
         <item quantity="one">%d item could not be copied.</item>
         <item quantity="other">%d items could not be copied.</item>
     </plurals>
+    <string name="rename">Rename</string>
+    <string name="name_taken">This folder already has a file with this name.</string>
+    <string name="not_renamed">The name could not be changed.</string>
     <string name="no_space">There is not enough free space.</string>
     <string name="copied_without_place">The copies lack the place, because access to it is not allowed.</string>
 </resources>

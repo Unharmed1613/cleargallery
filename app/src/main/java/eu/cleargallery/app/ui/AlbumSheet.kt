@@ -15,16 +15,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
@@ -34,30 +28,24 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -65,7 +53,6 @@ import eu.cleargallery.app.GalleryViewModel
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Folder
 import eu.cleargallery.app.core.MoveLimit
-import eu.cleargallery.app.core.NameProblem
 import eu.cleargallery.app.core.Placement
 import eu.cleargallery.app.core.key
 import eu.cleargallery.app.core.nameProblem
@@ -230,47 +217,21 @@ private fun RowIcon(icon: Int) {
     )
 }
 
-/** Asks for the name of a new album. What is wrong with it is said while it is typed. */
+/** Asks for the name of a new album. */
 @Composable
 private fun NewAlbumDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
-    val problem = nameProblem(name)
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(Unit) {
-        focus.requestFocus()
-        keyboard?.show()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.new_album)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                val text = when (problem) {
-                    NameProblem.INVALID -> stringResource(R.string.name_invalid)
-                    NameProblem.TOO_LONG -> stringResource(R.string.name_too_long)
-                    // Nobody has to be told that nothing is typed yet. An album that exists is used.
-                    NameProblem.EMPTY, NameProblem.TAKEN, null -> null
-                }
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.album_name)) },
-                    isError = text != null,
-                    supportingText = text?.let { { Text(it) } },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.Sentences,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { if (problem == null) onCreate(name) }),
-                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onCreate(name) }, enabled = problem == null) { Text(stringResource(R.string.create)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    var name by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    // An album that exists is used, so a name is never taken.
+    val problem = nameProblem(name.text)
+    NameDialog(
+        title = R.string.new_album,
+        label = R.string.album_name,
+        confirm = R.string.create,
+        value = name,
+        onValueChange = { name = it },
+        problem = problem,
+        canConfirm = problem == null,
+        onConfirm = { onCreate(name.text) },
+        onDismiss = onDismiss,
     )
 }

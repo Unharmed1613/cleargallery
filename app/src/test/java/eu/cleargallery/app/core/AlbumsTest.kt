@@ -177,4 +177,10 @@ class AlbumsTest {
 
         assertEquals(NameProblem.INVALID, renameProblem(first, ".x", listOf(first, dotted)))
     }
+
+    @Test fun aRenamedItemGetsTheTrimmedNameAndKeepsItsExtension() {
+        assertEquals("Strand.jpg", newName(first, "  Strand "))
+        assertEquals("a.b.jpg", newName(first, "a.b"))
+        assertEquals("Strand", newName(item(3, 1_000, name = "IMG_3"), "Strand"))
+    }
 }

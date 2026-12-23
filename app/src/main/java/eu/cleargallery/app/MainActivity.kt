@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
                     AccessScreen()
                 } else {
                     val viewed by gallery.viewedId.collectAsStateWithLifecycle()
-                    if (viewed == null) HomeScreen(gallery, access, trash) else ViewerScreen(gallery, trash)
+                    if (viewed == null) HomeScreen(gallery, access, trash) else ViewerScreen(gallery, trash, changes)
                     AlbumSheet(gallery, changes)
                     ProgressDialog(gallery)
                     MediaAccessOffer(gallery)

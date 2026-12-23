@@ -7,6 +7,7 @@ import eu.cleargallery.app.core.canBeUndone
 import eu.cleargallery.app.core.folder
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.core.isSameAs
+import eu.cleargallery.app.core.newName
 import eu.cleargallery.app.core.undone
 import eu.cleargallery.app.data.CopyResult
 import eu.cleargallery.app.ui.ChangeAccess
@@ -46,9 +47,9 @@ data class ChangeMessage(
 data class Progress(val kind: ChangeKind, val done: Int, val total: Int)
 
 /**
- * Changing where items are and copying them, as the user sees it: with [progress], a message of
- * [messenger] and its undo. Only changes pass [gate], a copy needs no leave from Android. All of it
- * runs on the thread of [scope], the main thread.
+ * Changing where items are and what they are called, and copying them, as the user sees it: with
+ * [progress], a message of [messenger] and its undo. Only changes pass [gate], a copy needs no leave
+ * from Android. All of it runs on the thread of [scope], the main thread.
  *
  * [changed] is called when the library is to be read again. [worker] is for what takes too long for
  * the main thread. A new library version is followed by [TrashHolder.onLibrary], for the message and
@@ -67,7 +68,7 @@ class ChangeHolder(
     /** Null while nothing is being changed, and until Android has agreed to it. */
     val progress: StateFlow<Progress?> = _progress
 
-    // One after the other: an undo waits for a running move or copy.
+    // One after the other: an undo waits for a running move, copy or rename.
     private val changing = Mutex()
     private var placing: Job? = null
     private var request: Job? = null
@@ -78,7 +79,7 @@ class ChangeHolder(
 
     /**
      * Moves to the folder [to] what [pick] returns, items read under the library version [version].
-     * What is there already is left alone. Ignored while another move or copy is running.
+     * What is there already is left alone. Ignored while another move, copy or rename is running.
      */
     fun move(pick: suspend () -> List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) =
         place { moveNow(pick(), to, version, access) }
@@ -86,10 +87,18 @@ class ChangeHolder(
     /**
      * Copies to the folder [to] what [pick] returns, items read under the library version [version].
      * It changes no existing file, so Android asks nothing and there is nothing to undo. Ignored while
-     * another move or copy is running.
+     * another move, copy or rename is running.
      */
     fun copy(pick: suspend () -> List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) =
         place { copyNow(pick(), to, version, access) }
+
+    /**
+     * Renames to [base] the item [pick] returns, one read under the library version [version]. It keeps
+     * its folder and extension. Only a failure is said, and there is no undo. Ignored while another
+     * move, copy or rename is running.
+     */
+    fun rename(pick: suspend () -> List<MediaItem>, base: String, version: String?, access: ChangeAccess) =
+        place { renameNow(pick().firstOrNull(), base, version, access) }
 
     private fun place(run: suspend () -> Unit) {
         if (placing?.isActive == true) return
@@ -113,6 +122,22 @@ class ChangeHolder(
         }
         val result = change(ChangeKind.MOVED, changes, version, access)
         after(ChangeKind.MOVED, result, changes.size, album, version, access)
+    }
+
+    private suspend fun renameNow(item: MediaItem?, base: String, version: String?, access: ChangeAccess) {
+        val stale = ChangeResult(emptyList(), declined = false, stale = true)
+        if (item == null || !holds(version, access)) {
+            return after(ChangeKind.RENAMED, stale, count = 1, album = null, version, access)
+        }
+        val name = newName(item, base)
+        if (name == item.name) return
+        if (!gate.pass(access)) {
+            // As for a move.
+            if (!holds(version, access)) after(ChangeKind.RENAMED, stale, count = 1, album = null, version, access)
+            return
+        }
+        val result = change(ChangeKind.RENAMED, listOf(Change(item, item.folder, name)), version, access)
+        after(ChangeKind.RENAMED, result, count = 1, album = null, version, access)
     }
 
     private suspend fun copyNow(items: List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) {
@@ -195,12 +220,12 @@ class ChangeHolder(
         if (done.isNotEmpty() || !result.declined) changed()
         // An undo is not offered again, so all that stayed is to be said, whatever stopped it.
         val failed = if (back) count - done.size else result.failed
-        // An undo that worked shows itself.
-        val told = if (back) 0 else done.size
+        // An undo or a new name that worked shows itself.
+        val told = if (kind == ChangeKind.MOVED) done.size else 0
         if (told == 0 && failed == 0 && !result.stale) return
         // All or nothing: an undo that must fail for some is not promised.
-        val undo = !back && done.isNotEmpty() && withContext(worker) { done.all { it.canBeUndone } } &&
-            holds(version, access)
+        val undo = kind == ChangeKind.MOVED && done.isNotEmpty() &&
+            withContext(worker) { done.all { it.canBeUndone } } && holds(version, access)
         messenger.tell(ChangeMessage(kind, done.size, failed, album, undo, result.stale)) {
             scope.launch { changing.withLock { moveBack(done, version, access) } }
         }

@@ -141,6 +141,9 @@
         <item quantity="one">%d Element ließ sich nicht kopieren.</item>
         <item quantity="other">%d Elemente ließen sich nicht kopieren.</item>
     </plurals>
+    <string name="rename">Umbenennen</string>
+    <string name="name_taken">In diesem Ordner gibt es schon eine Datei mit diesem Namen.</string>
+    <string name="not_renamed">Der Name ließ sich nicht ändern.</string>
     <string name="no_space">Der freie Speicherplatz reicht nicht.</string>
     <string name="copied_without_place">In den Kopien fehlt der Ort, weil er nicht freigegeben ist.</string>
 </resources>

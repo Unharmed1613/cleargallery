@@ -4,6 +4,7 @@ import eu.cleargallery.app.core.Change
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.folder
 import eu.cleargallery.app.core.item
 import eu.cleargallery.app.core.undone
 import eu.cleargallery.app.data.CopyResult
@@ -472,5 +473,85 @@ class ChangeHolderTest {
         access.waiting!!.complete(Unit)
         assertEquals(emptyList<Any>(), access.copies)
         assertEquals(listOf<Message>(moved(2)), screen.said)
+    }
+
+    private val photo = item(1, 1000, name = "IMG_1.jpg")
+    private val notRenamed =
+        ChangeMessage(ChangeKind.RENAMED, done = 0, failed = 1, album = null, undo = false)
+    private val staleRename =
+        ChangeMessage(ChangeKind.RENAMED, done = 0, failed = 0, album = null, undo = false, stale = true)
+
+    /** Renames [items], read under the version "a". */
+    private fun Screen.rename(items: List<MediaItem>, base: String, access: Access) =
+        holder.rename({ items }, base, "a", access)
+
+    @Test fun renamingKeepsFolderAndExtensionAndSaysNothing() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.rename(listOf(photo), " Strand ", access)
+        assertEquals(listOf(Change(photo, photo.folder, "Strand.jpg")), access.asked.single())
+        assertEquals(emptyList<Message>(), screen.said)
+        assertEquals(1, screen.changed)
+        assertNull(screen.holder.progress.value)
+    }
+
+    @Test fun aNameThatCouldNotBeChangedIsSaid() = test {
+        val screen = Screen(this)
+        screen.rename(listOf(photo), "Strand", Access().apply { apply = { false } })
+        assertEquals(listOf<Message>(notRenamed), screen.said)
+    }
+
+    @Test fun theSameNameAsBeforeChangesNothing() = test {
+        val screen = Screen(this)
+        val access = Access().apply { manages = false }
+        screen.rename(listOf(photo), " IMG_1 ", access)
+        assertNull(screen.gate.offer.value)
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(emptyList<Message>(), screen.said)
+    }
+
+    @Test fun changingOnlyTheCaseIsARename() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.rename(listOf(photo), "img_1", access)
+        assertEquals("img_1.jpg", access.asked.single().single().name)
+    }
+
+    @Test fun anItemThatIsGoneOrOfAnotherVersionIsNotRenamed() = test {
+        for ((items, live) in listOf(emptyList<MediaItem>() to "a", listOf(photo) to "b", listOf(photo) to null)) {
+            val screen = Screen(this)
+            val access = Access().apply { version = live }
+            screen.rename(items, "Strand", access)
+            assertEquals(emptyList<Any>(), access.asked)
+            assertEquals(listOf<Message>(staleRename), screen.said)
+            assertEquals(1, screen.changed)
+        }
+    }
+
+    @Test fun decliningARenameSaysNothing() = test {
+        val screen = Screen(this)
+        screen.rename(listOf(photo), "Strand", Access().apply { agrees = false })
+        assertEquals(emptyList<Message>(), screen.said)
+        assertEquals(0, screen.changed)
+    }
+
+    @Test fun renamingPassesTheSameOfferAsMoving() = test {
+        val screen = Screen(this)
+        val access = Access().apply { manages = false }
+        screen.rename(listOf(photo), "Strand", access)
+        screen.gate.offer.value!!.complete(null)
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(emptyList<Message>(), screen.said)
+    }
+
+    @Test fun anOfferForARenameClosedByANewVersionIsNotSilent() = test {
+        val screen = Screen(this)
+        val access = Access().apply { manages = false }
+        screen.trash.onLibrary("a")
+        screen.rename(listOf(photo), "Strand", access)
+        access.version = "b"
+        screen.trash.onLibrary("b")
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(listOf<Message>(staleRename), screen.said)
     }
 }

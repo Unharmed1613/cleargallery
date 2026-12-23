@@ -93,10 +93,13 @@ fun splitName(name: String): FileName {
     return FileName(name.substring(0, dot), name.substring(dot))
 }
 
-/** What is wrong with renaming [item] to [base], keeping its extension. */
+/** The file name [item] gets when it is renamed to [base]: it keeps its extension. */
+fun newName(item: MediaItem, base: String): String = base.trim() + splitName(item.name).extension
+
+/** What is wrong with renaming [item] to [base]. Walks the library, so not for the main thread. */
 fun renameProblem(item: MediaItem, base: String, library: List<MediaItem>): NameProblem? {
     nameProblem(base)?.let { return it }
-    val name = base.trim() + splitName(item.name).extension
+    val name = newName(item, base)
     val taken = library.any {
         // The name first: it rules out nearly every item without building anything.
         it.name.equals(name, ignoreCase = true) && it.key != item.key && it.folder isSameAs item.folder

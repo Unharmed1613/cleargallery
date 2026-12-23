@@ -23,6 +23,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import eu.cleargallery.app.core.Folder
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.NameProblem
 import eu.cleargallery.app.core.Picked
 import eu.cleargallery.app.core.Placement
 import eu.cleargallery.app.core.Timeline
@@ -33,11 +34,13 @@ import eu.cleargallery.app.core.foldersOf
 import eu.cleargallery.app.core.itemsWith
 import eu.cleargallery.app.core.key
 import eu.cleargallery.app.core.namesByVolume
+import eu.cleargallery.app.core.renameProblem
 import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Hints
 import eu.cleargallery.app.data.MediaList
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.data.TrashedItem
+import eu.cleargallery.app.ui.ChangeAccess
 import eu.cleargallery.app.ui.GridPosition
 import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.VideoPlayback
@@ -459,6 +462,16 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         albums.choose(Picked(setOf(shown.id), version))
     }
 
+    /** What is wrong with renaming [item] to [base], see [renameProblem]. */
+    suspend fun problemWithName(item: MediaItem, base: String): NameProblem? {
+        val library = media.items.value?.items.orEmpty()
+        return withContext(Dispatchers.Default) { renameProblem(item, base, library) }
+    }
+
+    /** Renames the item the single view shows, see [ChangeHolder.rename]. */
+    fun rename(shown: MediaItem, base: String, version: String?, access: ChangeAccess) =
+        changer.rename(picker(shown, version), base, version, access)
+
     // Here, not at the top: the holder has to exist first.
     init {
         viewModelScope.launch { media.items.collect { trasher.onLibrary(it?.version) } }
@@ -523,8 +536,8 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             ChangeKind.MOVED -> listOf(text(R.plurals.moved, message.done), text(R.plurals.not_moved, message.failed))
             ChangeKind.MOVED_BACK -> listOf(text(R.plurals.not_moved_back, message.failed))
             ChangeKind.COPIED -> listOf(text(R.plurals.copied, message.done), text(R.plurals.not_copied, message.failed))
-            // Nothing renames yet.
-            ChangeKind.RENAMED -> emptyList()
+            ChangeKind.RENAMED ->
+                listOf(if (message.failed > 0) resources.getString(R.string.not_renamed) else null)
         }
         val note = when (message.note) {
             ChangeNote.NO_SPACE -> resources.getString(R.string.no_space)

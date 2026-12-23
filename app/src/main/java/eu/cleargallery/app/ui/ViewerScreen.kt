@@ -203,7 +203,7 @@ class ViewerPosition(
 
 /** One picture or video after the other on black, with bars that a tap hides and shows. */
 @Composable
-fun ViewerScreen(model: GalleryViewModel, trash: TrashRequests) {
+fun ViewerScreen(model: GalleryViewModel, trash: TrashRequests, changes: ChangeAccess) {
     val tab by model.tab.collectAsStateWithLifecycle()
     val folder by model.folder.collectAsStateWithLifecycle()
     val source = when (tab) {
@@ -227,7 +227,7 @@ fun ViewerScreen(model: GalleryViewModel, trash: TrashRequests) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         } else {
             CompositionLocalProvider(LocalThumbnails provides model.thumbnails) {
-                Viewer(model, position, grid, trash, favorites = tab == Tab.FAVORITES)
+                Viewer(model, position, grid, trash, changes, favorites = tab == Tab.FAVORITES)
             }
         }
     }
@@ -259,6 +259,7 @@ private fun Viewer(
     position: ViewerPosition,
     grid: GridModel?,
     trash: TrashRequests,
+    changes: ChangeAccess,
     favorites: Boolean,
 ) {
     val latest by rememberUpdatedState(grid)
@@ -284,6 +285,13 @@ private fun Viewer(
     var detailsOf by rememberSaveable { mutableStateOf<Long?>(null) }
     val openId = position.current?.id
     LaunchedEffect(openId) { if (openId != detailsOf) detailsOf = null }
+    // The item that is being renamed and the library version it was shown under.
+    var renameOf by rememberSaveable { mutableStateOf<Long?>(null) }
+    var renameUnder by rememberSaveable { mutableStateOf<String?>(null) }
+    // Another picture or another library version closes the dialog for good.
+    LaunchedEffect(openId, position.version) {
+        if (openId != renameOf || position.version != renameUnder) renameOf = null
+    }
     SystemBars(visible = bars)
 
     val context = LocalContext.current
@@ -348,6 +356,11 @@ private fun Viewer(
                     }
                 }
                 OverflowMenu(
+                    onRename = {
+                        model.video.pause()
+                        renameUnder = position.version
+                        renameOf = position.current?.id
+                    },
                     onToAlbum = {
                         model.video.pause()
                         position.current?.let { model.chooseAlbum(it, position.version) }
@@ -408,6 +421,17 @@ private fun Viewer(
                 .windowInsetsPadding(between),
         )
 
+        if (item != null && item.id == renameOf && position.version == renameUnder) {
+            RenameDialog(
+                item,
+                problemWith = { model.problemWithName(item, it) },
+                onDismiss = { renameOf = null },
+            ) { base ->
+                renameOf = null
+                model.rename(item, base, renameUnder, changes)
+            }
+        }
+
         if (item != null && item.id == detailsOf) {
             val folders by model.folders.collectAsStateWithLifecycle()
             key(item.id, item.modifiedAt) {
@@ -421,11 +445,18 @@ private fun Viewer(
 
 /** What is needed less often than the actions in the bottom bar. [onUseAs] is null for a video. */
 @Composable
-private fun OverflowMenu(onToAlbum: () -> Unit, onUseAs: (() -> Unit)?) {
+private fun OverflowMenu(onRename: () -> Unit, onToAlbum: () -> Unit, onUseAs: (() -> Unit)?) {
     var open by rememberSaveable { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { BarImage(R.drawable.ic_more, stringResource(R.string.menu)) }
         DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.rename)) },
+                onClick = {
+                    open = false
+                    onRename()
+                },
+            )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.to_album)) },
                 onClick = {
