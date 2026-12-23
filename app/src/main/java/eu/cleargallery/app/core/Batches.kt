@@ -1,6 +1,6 @@
 package eu.cleargallery.app.core
 
-/** [items] in pieces of at most [size]. Android takes no more than 2000 in one trash request. */
+/** [items] in pieces of at most [size]. Android takes no more than 2000 in one request, to the trash or to write. */
 fun <T> batches(items: List<T>, size: Int = 2000): List<List<T>> = items.chunked(size)
 
 private const val DAY_S = 86_400L
