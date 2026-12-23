@@ -2,16 +2,18 @@
 
 A plain photo and video gallery for Android. No cloud, no account, no ads, no tracking.
 
-**Status:** in development.
+**Status:** version 1.0 is built, not yet released.
 
-Planned for the first version:
+What it does:
 
 - Timeline of all photos and videos, with fast jumps to any month or year
 - Folders on the device, and video playback inside the app
 - Favorites, and selecting many items with one swipe
-- Sharing, photo details, and deleting to Android's own trash
+- Sharing, photo details, and deleting to Android's own trash with undo
 - No internet permission
 - English and German
+
+It is built for large collections: with 50,000 pictures on an emulator, the timeline is on screen about 0.3 seconds after a cold start. How this was measured is in [docs/tempo.md](docs/tempo.md) (in German).
 
 Kotlin and Jetpack Compose, Android 11 and newer. Terms are defined in [GLOSSARY.md](GLOSSARY.md), the reasons behind key decisions in [docs/adr](docs/adr).
 
