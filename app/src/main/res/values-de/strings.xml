@@ -84,6 +84,10 @@
         <item quantity="one">Noch %d Tag</item>
         <item quantity="other">Noch %d Tage</item>
     </plurals>
+    <plurals name="days_left_short">
+        <item quantity="one">%d Tag</item>
+        <item quantity="other">%d Tage</item>
+    </plurals>
     <plurals name="share_limit">
         <item quantity="one">Höchstens %d Element lässt sich auf einmal teilen.</item>
         <item quantity="other">Höchstens %d Elemente lassen sich auf einmal teilen.</item>

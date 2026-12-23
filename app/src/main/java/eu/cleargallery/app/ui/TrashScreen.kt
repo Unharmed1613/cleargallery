@@ -160,7 +160,10 @@ private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Lo
         version = grid.version,
         badge = { item ->
             val days = daysLeft[item.id] ?: 0
-            resources.getQuantityString(R.plurals.days_left, days, days)
+            TileBadge(
+                short = resources.getQuantityString(R.plurals.days_left_short, days, days),
+                spoken = resources.getQuantityString(R.plurals.days_left, days, days),
+            )
         },
     )
 }

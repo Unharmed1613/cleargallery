@@ -86,6 +86,10 @@
         <item quantity="one">%d day left</item>
         <item quantity="other">%d days left</item>
     </plurals>
+    <plurals name="days_left_short">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
     <plurals name="share_limit">
         <item quantity="one">You can share up to %d item at once.</item>
         <item quantity="other">You can share up to %d items at once.</item>

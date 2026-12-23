@@ -292,12 +292,14 @@ private fun Failed(onRetry: () -> Unit) {
 
 @Composable
 internal fun Empty(text: Int) {
-    Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Text(
             stringResource(text),
             color = LocalClearColors.current.body,
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center,
+            // In large letters on a turned phone there can be less height than the sentence needs.
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(32.dp),
         )
     }
 }

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -72,6 +73,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Heading
 import eu.cleargallery.app.core.Kind
@@ -108,6 +110,13 @@ private val GAP = 2.dp
 private const val REST_MS = 100L
 
 private val SCRIM = Color(0x99000000)
+
+/** A badge of a grid's own on a tile: [short] is shown, [spoken] is read out with the tile. */
+data class TileBadge(val short: String, val spoken: String)
+
+/** A tile with a badge of its own has the video badge at the top, where it must leave room for the selection mark. */
+internal fun showsDuration(durationMs: Long, ownBadge: Boolean, selecting: Boolean): Boolean =
+    durationMs > 0 && !(ownBadge && selecting)
 
 /** The wording of a date as it is usual in [locale], with the fields of [skeleton]. */
 internal fun dateFormat(locale: Locale, skeleton: String): DateTimeFormatter =
@@ -147,7 +156,7 @@ internal fun thumbnail(item: MediaItem, sizePx: Int, paused: () -> Boolean = { f
  *
  * Holding a tile selects it, swiping on from there extends the selection. While [selection] is not
  * empty, a tap toggles. What is no longer in a [complete] timeline drops out of the selection.
- * [badge] is a short text shown on the tile and read out with it.
+ * [badge] says what else a tile shows and reads out.
  */
 @Composable
 fun MediaGrid(
@@ -163,7 +172,7 @@ fun MediaGrid(
     modifier: Modifier = Modifier,
     complete: Boolean = true,
     version: String? = null,
-    badge: ((MediaItem) -> String)? = null,
+    badge: ((MediaItem) -> TileBadge)? = null,
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val dayFormat = remember(locale) { dateFormat(locale, "EEEdMMMM") }
@@ -287,13 +296,13 @@ private fun Tile(
     onOpen: (MediaItem) -> Unit,
     selected: Boolean?,
     onToggle: (Long) -> Unit,
-    badge: String?,
+    badge: TileBadge?,
     modifier: Modifier,
 ) {
     val colors = LocalClearColors.current
     val kind = stringResource(if (item.kind == Kind.VIDEO) R.string.kind_video else R.string.kind_photo)
     val marked = if (favorite) ", " + stringResource(R.string.favorite) else ""
-    val description = "$kind, $dateAndTime$marked" + if (badge != null) ", $badge" else ""
+    val description = "$kind, $dateAndTime$marked" + if (badge != null) ", ${badge.spoken}" else ""
     val open by rememberUpdatedState(onOpen)
     val toggle by rememberUpdatedState(onToggle)
     val bitmap = thumbnail(item, sizePx, paused)
@@ -339,11 +348,15 @@ private fun Tile(
         }
         if (badge != null) {
             Badge(Modifier.align(Alignment.BottomStart)) {
+                val style = MaterialTheme.typography.labelSmall
                 Text(
-                    badge,
+                    badge.short,
                     color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = style,
                     maxLines = 1,
+                    softWrap = false,
+                    // In large letters a small tile is too narrow: smaller, but never cut off.
+                    autoSize = TextAutoSize.StepBased(minFontSize = 4.sp, maxFontSize = style.fontSize, stepSize = 0.5.sp),
                     // The description of the tile says it.
                     modifier = Modifier.clearAndSetSemantics {},
                 )
@@ -354,7 +367,7 @@ private fun Tile(
             Badge(Modifier.align(if (badge == null) Alignment.BottomEnd else Alignment.TopEnd)) {
                 Symbol(R.drawable.ic_play)
                 // Unknown for a broken file.
-                if (item.durationMs > 0) {
+                if (showsDuration(item.durationMs, ownBadge = badge != null, selecting = selected != null)) {
                     Text(
                         DateUtils.formatElapsedTime(item.durationMs / 1000),
                         color = Color.White,
