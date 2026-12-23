@@ -33,7 +33,6 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 /** Which items a grid shows. */
 sealed interface Source {
@@ -70,8 +69,9 @@ private const val PATH = "folderPath"
 private fun now(): Calendar = ZoneId.systemDefault().let { Calendar(LocalDate.now(it), it) }
 
 class GalleryViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
-    private val media = (application as ClearGalleryApp).media
-    private val favorites = (application as ClearGalleryApp).favorites
+    private val app = application as ClearGalleryApp
+    private val media = app.media
+    private val favorites = app.favorites
 
     val thumbnails = Thumbnails(application.contentResolver, (Runtime.getRuntime().maxMemory() / 8).toInt())
 
@@ -177,8 +177,9 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         saved[TAB] = tab.name
     }
 
+    // In the scope of the process: leaving right after the tap must not cancel the write.
     fun setFavorite(items: List<MediaItem>, on: Boolean) {
-        viewModelScope.launch { favorites.set(items, on) }
+        favorites.launchSet(app.scope, items, on)
     }
 
     fun openFolder(folder: Source.InFolder) {

@@ -16,10 +16,13 @@ import androidx.room.RoomDatabase
 import androidx.room.Transaction
 import eu.cleargallery.app.core.Favorite
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.UNRESOLVED
 import eu.cleargallery.app.core.lookUp
 import eu.cleargallery.app.core.matchFavorites
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -105,6 +109,8 @@ private fun holds(stored: String?, list: MediaList?) = stored != null && stored 
 
 private const val TAG = "Favorites"
 
+private fun MediaItem.favorite(id: Long) = Favorite(id, volume, relativePath, name, size)
+
 /** The items the user has marked. [library] is what has been read from MediaStore. */
 class Favorites internal constructor(private val dao: FavoritesDao, private val library: StateFlow<MediaList?>) {
     constructor(db: FavoritesDb, library: StateFlow<MediaList?>) : this(db.favorites(), library)
@@ -123,19 +129,61 @@ class Favorites internal constructor(private val dao: FavoritesDao, private val 
 
     val ids: Flow<Set<Long>> = marked.map { it.ids }.distinctUntilChanged()
 
+    /** [set] in [scope]. A failure is only reported: the hearts show what is stored in any case. */
+    fun launchSet(
+        scope: CoroutineScope,
+        items: List<MediaItem>,
+        on: Boolean,
+        onFailure: (Exception) -> Unit = { Log.w(TAG, "Storing the favorites failed", it) },
+    ): Job = scope.launch {
+        try {
+            set(items, on)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            onFailure(e)
+        }
+    }
+
+    /**
+     * Marks or unmarks [items]. They may come from an older list than the current one, and MediaStore
+     * may have given out new numbers since: their files count, not their numbers.
+     */
     suspend fun set(items: List<MediaItem>, on: Boolean): Unit = writing.withLock {
         withContext(Dispatchers.Default) {
             val rows = dao.rows()
             val list = library.value
-            val find = lookUp(rows.map { it.favorite }, items, holds(dao.version(), list))
+            val valid = holds(dao.version(), list)
+            val saved = rows.map { it.favorite }
+            val files = items.map { it.favorite(UNRESOLVED) }.distinct()
+            // The items of the current list with the same files. Only their numbers are certain.
+            val findFile = lookUp(files, list?.items.orEmpty(), idsStillValid = false)
+            // Where the favorites are in the current list, as their hearts show it.
+            val find = lookUp(saved, list?.items.orEmpty(), valid)
+            // A row whose number belongs to an item is that item's, whatever file it last had.
+            fun numbered(favorite: Favorite) = valid && favorite.id != UNRESOLVED && find(favorite) != null
             if (on) {
-                val present = rows.mapNotNullTo(HashSet()) { find(it.favorite)?.id }
-                val new = items.distinctBy { it.id }.filterNot { it.id in present }
-                    .map { FavoriteRow(Favorite(it.id, it.volume, it.relativePath, it.name, it.size)) }
+                val present = saved.mapNotNullTo(HashSet()) { find(it)?.id }
+                val storedFiles = saved.filterNot(::numbered).mapTo(HashSet()) { it.copy(id = UNRESOLVED) }
+                val new = files.mapNotNull { file ->
+                    val item = findFile(file)
+                    when {
+                        item == null -> file.takeUnless { it in storedFiles }
+                        item.id in present -> null
+                        // Without a version nothing says which numbers these are.
+                        list?.version == null -> file
+                        else -> item.favorite(item.id)
+                    }
+                }.map { FavoriteRow(it) }
                 // Without older favorites the numbers in the table are those of this list.
                 if (new.isNotEmpty()) dao.add(new, list?.version.takeIf { rows.isEmpty() })
             } else {
-                val gone = rows.filter { find(it.favorite) != null }
+                val numbers = files.mapNotNull(findFile).mapTo(HashSet()) { it.id }
+                val named = files.toHashSet()
+                val gone = rows.filter {
+                    val favorite = it.favorite
+                    if (numbered(favorite)) find(favorite)?.id in numbers else favorite.copy(id = UNRESOLVED) in named
+                }
                 if (gone.isNotEmpty()) dao.delete(gone)
             }
         }
@@ -167,7 +215,9 @@ class Favorites internal constructor(private val dao: FavoritesDao, private val 
                 val stored = dao.version()
                 val matched = matchFavorites(saved, list.items, holds(stored, list))
                 val next = matched.keep + matched.missing
-                if (version != stored || !saved.toHashSet().containsAll(next)) dao.replace(next, version)
+                // Fewer rows: two have become one.
+                val changed = next.size != saved.size || !saved.toHashSet().containsAll(next)
+                if (changed || version != stored) dao.replace(next, version)
             }
         }
     }

@@ -41,20 +41,26 @@ internal fun lookUp(saved: List<Favorite>, items: List<MediaItem>, idsStillValid
 }
 
 /**
- * Finds the favorites among [items]. [idsStillValid] says whether MediaStore still uses the numbers that
- * were stored; if not, a missing favorite loses its number.
+ * Finds the favorites among [items], which must be the whole library. [idsStillValid] says whether
+ * MediaStore still uses the numbers that were stored; if not, a missing favorite loses its number.
+ *
+ * A file can get a new number without that. So a number that is nowhere in the library gives way to the
+ * same file. Favorites that turn out to be the same item become one.
  */
 fun matchFavorites(saved: List<Favorite>, items: List<MediaItem>, idsStillValid: Boolean): Matched {
     val find = lookUp(saved, items, idsStillValid)
-    val keep = ArrayList<Favorite>()
+    // Only here: in a part of the library, a number that is not there proves nothing.
+    val gone = if (idsStillValid) saved.filter { find(it) == null } else emptyList()
+    val findFile = lookUp(gone, items, idsStillValid = false)
+    val keep = LinkedHashMap<Long, Favorite>()
     val missing = ArrayList<Favorite>()
     for (favorite in saved) {
-        val item = find(favorite)
+        val item = find(favorite) ?: if (idsStillValid) findFile(favorite) else null
         if (item != null) {
-            keep += Favorite(item.id, item.volume, item.relativePath, item.name, item.size)
+            keep[item.id] = Favorite(item.id, item.volume, item.relativePath, item.name, item.size)
         } else {
             missing += if (idsStillValid) favorite else favorite.copy(id = UNRESOLVED)
         }
     }
-    return Matched(keep, missing)
+    return Matched(keep.values.toList(), missing)
 }

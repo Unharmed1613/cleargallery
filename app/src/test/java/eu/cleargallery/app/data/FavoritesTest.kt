@@ -4,9 +4,11 @@ import eu.cleargallery.app.core.Favorite
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.UNRESOLVED
 import eu.cleargallery.app.core.item
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -32,6 +34,9 @@ private class FakeDao : FavoritesDao() {
     /** Holds back the next read of the rows until completed. */
     var gate: CompletableDeferred<Unit>? = null
 
+    /** Thrown by every read of the rows while set. */
+    var failure: Exception? = null
+
     val favorites get() = tables.value.rows.map { it.favorite }
     val storedVersion get() = tables.value.version
 
@@ -39,6 +44,7 @@ private class FakeDao : FavoritesDao() {
         tables.map { t -> t.rows.map { StoredFavorite(it.favorite, t.version) } }
 
     override suspend fun rows(): List<FavoriteRow> {
+        failure?.let { throw it }
         val rows = tables.value.rows
         gate?.also { gate = null }?.await()
         return rows
@@ -199,6 +205,106 @@ class FavoritesTest {
 
         assertEquals(listOf(saved(b)), dao.favorites)
         assertEquals(setOf(1L), ids())
+    }
+
+    @Test fun aFileUnderANewNumberIsFoundAgain() = runBlocking {
+        favorites.set(listOf(a), on = true)
+
+        load(whole(a.copy(id = 8), b))
+
+        assertEquals(listOf(saved(a, id = 8)), dao.favorites)
+        assertEquals(setOf(8L), ids())
+    }
+
+    @Test fun twoRowsForOneItemAreStoredAsOne() = runBlocking {
+        favorites.set(listOf(a), on = true)
+        val renumbered = a.copy(id = 8)
+        library.value = whole(renumbered, b)
+        favorites.set(listOf(renumbered), on = true)
+
+        load(whole(renumbered, b))
+
+        assertEquals(listOf(saved(a, id = 8)), dao.favorites)
+    }
+
+    @Test fun aListThatIsOnlyPartOfTheLibraryNeverChangesANumber() = runBlocking {
+        favorites.set(listOf(a), on = true)
+
+        library.value = MediaList(listOf(a.copy(id = 8), b), complete = true, version = "v1")
+        favorites.set(listOf(b), on = true)
+
+        assertEquals(listOf(saved(a), saved(b)), dao.favorites)
+    }
+
+    // MediaStore was rebuilt while the caller held on to the items: their numbers belong to other files now.
+    private val stranger = a.copy(name = "stranger.jpg")
+    private val renumberedA = a.copy(id = 8)
+
+    @Test fun markingAnOutdatedItemGoesByItsFile() = runBlocking {
+        load(whole(stranger, renumberedA, version = "v2"))
+
+        favorites.set(listOf(a), on = true)
+
+        assertEquals(listOf(saved(a, id = 8)), dao.favorites)
+        assertEquals(setOf(8L), ids())
+    }
+
+    @Test fun markingAnOutdatedItemWhoseFileIsGoneStoresNoNumber() = runBlocking {
+        load(whole(stranger, version = "v2"))
+
+        favorites.set(listOf(a), on = true)
+
+        assertEquals(listOf(saved(a, id = UNRESOLVED)), dao.favorites)
+        assertEquals(emptySet<Long>(), ids())
+    }
+
+    @Test fun unmarkingAnOutdatedItemGoesByItsFile() = runBlocking {
+        load(whole(stranger, renumberedA, version = "v2"))
+        favorites.set(listOf(stranger, renumberedA), on = true)
+
+        favorites.set(listOf(a), on = false)
+
+        assertEquals(listOf(saved(stranger)), dao.favorites)
+
+        favorites.set(listOf(a), on = false)
+
+        assertEquals(listOf(saved(stranger)), dao.favorites)
+    }
+
+    @Test fun unmarkingAnOutdatedItemWhoseFileIsGoneRemovesOnlyItsOwnMark() = runBlocking {
+        favorites.set(listOf(a), on = true)
+        load(whole(stranger, version = "v2"))
+        favorites.set(listOf(stranger), on = true)
+
+        favorites.set(listOf(a), on = false)
+
+        assertEquals(listOf(saved(stranger)), dao.favorites)
+    }
+
+    @Test fun unmarkingAlsoRemovesTheRowThatStillHasTheOldNumber() = runBlocking {
+        favorites.set(listOf(a), on = true)
+        library.value = whole(renumberedA, b)
+
+        favorites.set(listOf(renumberedA), on = false)
+
+        assertEquals(emptyList<Favorite>(), dao.favorites)
+    }
+
+    @Test fun aLaunchedSetWritesInTheGivenScope() = runBlocking {
+        favorites.launchSet(this, listOf(a), on = true) { throw it }.join()
+
+        assertEquals(listOf(saved(a)), dao.favorites)
+    }
+
+    @Test fun aFailingLaunchedSetIsReportedAndDoesNotEndTheScope() = runBlocking {
+        val broken = IOException("disk full")
+        dao.failure = broken
+        val failures = mutableListOf<Exception>()
+
+        coroutineScope { favorites.launchSet(this, listOf(a), on = true) { failures += it } }
+
+        // Coroutines may hand on a copy with a longer stack trace.
+        assertEquals(listOf(broken.message), failures.map { it.message })
     }
 
     @Test fun aSetDuringAMatchingIsNotLost() = runBlocking {

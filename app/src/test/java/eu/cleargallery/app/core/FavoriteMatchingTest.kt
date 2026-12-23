@@ -17,10 +17,35 @@ class FavoriteMatchingTest {
         assertEquals(Matched(listOf(favorite(1, "b.jpg", "Pictures/", 12)), emptyList()), matched)
     }
 
-    @Test fun withValidIdsAnotherIdAtTheOldPlaceIsNotAMatch() {
+    @Test fun aNumberThatIsGoneIsReplacedByTheSameFileUnderItsNewNumber() {
         val matched = matchFavorites(listOf(favorite(1)), listOf(picture(2)), idsStillValid = true)
 
+        assertEquals(Matched(listOf(favorite(2)), emptyList()), matched)
+    }
+
+    @Test fun aNumberStillPresentElsewhereWinsOverAFileAtTheOldPlace() {
+        val items = listOf(picture(2), picture(1, "moved.jpg", "Pictures/"))
+
+        val matched = matchFavorites(listOf(favorite(1)), items, idsStillValid = true)
+
+        assertEquals(Matched(listOf(favorite(1, "moved.jpg", "Pictures/")), emptyList()), matched)
+    }
+
+    @Test fun withNeitherNumberNorFileTheNumberIsKept() {
+        val others = listOf(picture(2, name = "b.jpg"), picture(3, path = "Pictures/"), picture(4, size = 11))
+
+        val matched = matchFavorites(listOf(favorite(1)), others, idsStillValid = true)
+
         assertEquals(Matched(emptyList(), listOf(favorite(1))), matched)
+    }
+
+    @Test fun twoFavoritesThatTurnOutToBeOneItemBecomeOne() {
+        // The second was marked after the file got its new number.
+        val saved = listOf(favorite(1), favorite(2))
+
+        val matched = matchFavorites(saved, listOf(picture(2)), idsStillValid = true)
+
+        assertEquals(Matched(listOf(favorite(2)), emptyList()), matched)
     }
 
     @Test fun anIdOnAnotherVolumeIsNotAMatch() {

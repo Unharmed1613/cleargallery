@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /** Holds the objects that live as long as the process. */
 class ClearGalleryApp : Application() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val media by lazy {
         // With partial access the user can change the selection while the access stays partial.
