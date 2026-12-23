@@ -133,4 +133,14 @@
         <item quantity="one">%d Element ließ sich nicht zurückverschieben.</item>
         <item quantity="other">%d Elemente ließen sich nicht zurückverschieben.</item>
     </plurals>
+    <plurals name="copied">
+        <item quantity="one">%1$d Element nach „%2$s“ kopiert</item>
+        <item quantity="other">%1$d Elemente nach „%2$s“ kopiert</item>
+    </plurals>
+    <plurals name="not_copied">
+        <item quantity="one">%d Element ließ sich nicht kopieren.</item>
+        <item quantity="other">%d Elemente ließen sich nicht kopieren.</item>
+    </plurals>
+    <string name="no_space">Der freie Speicherplatz reicht nicht.</string>
+    <string name="copied_without_place">In den Kopien fehlt der Ort, weil er nicht freigegeben ist.</string>
 </resources>

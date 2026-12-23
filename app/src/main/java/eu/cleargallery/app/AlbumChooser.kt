@@ -27,13 +27,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * What the album sheet offers for [items]: the [targets] they can go to, or the [limit] that keeps
- * them from being moved. Not a data class, as [FolderList].
+ * What the album sheet offers for [items]: the folders they can go to, and the [limit] that keeps them
+ * from being moved. Not a data class, as [FolderList].
  */
 class AlbumChoice(val items: List<MediaItem>, private val list: FolderList) {
     val limit: MoveLimit? = moveLimit(items)
-    val targets: List<Folder> = targets(list.folders, items, Placement.MOVE)
+    // Both at once, as this is made off the main thread.
+    private val targets = Placement.entries.associateWith { targets(list.folders, items, it) }
     val cardNames: Map<String, String?> get() = list.cardNames
+
+    fun targetsFor(placement: Placement): List<Folder> = targets.getValue(placement)
 
     /** The folder for the album [name], see [newAlbum]. */
     fun folderFor(name: String): FolderKey = newAlbum(name, items, list.folders)
@@ -44,15 +47,15 @@ class AlbumChoice(val items: List<MediaItem>, private val list: FolderList) {
  * [scope], the main thread. Held by the ViewModel, so that the sheet outlives turning the phone.
  *
  * [version] is the library version on screen, [libraryChanged] says that a tap could not be followed
- * because of another one, and [move] moves the chosen items. [worker] is for what takes too long for
- * the main thread.
+ * because of another one, and [place] moves or copies the chosen items. [worker] is for what takes
+ * too long for the main thread.
  */
 class AlbumChooser(
     private val scope: CoroutineScope,
     folders: Flow<FolderList?>,
     private val version: () -> String?,
     private val libraryChanged: () -> Unit,
-    private val move: (Picked, FolderKey, ChangeAccess) -> Unit,
+    private val place: (Placement, Picked, FolderKey, ChangeAccess) -> Unit,
     private val worker: CoroutineContext = Dispatchers.Default,
 ) {
     /** The items the open sheet is about. */
@@ -82,18 +85,18 @@ class AlbumChooser(
         choosing.value = null
     }
 
-    /** Moves the chosen items to the folder [to] and closes the sheet. */
-    fun moveTo(to: FolderKey, access: ChangeAccess) {
+    /** Moves or copies the chosen items to the folder [to] and closes the sheet. */
+    fun placeIn(to: FolderKey, placement: Placement, access: ChangeAccess) {
         val chosen = choosing.value ?: return
         close()
-        move(chosen, to, access)
+        place(placement, chosen, to, access)
     }
 
-    /** Moves the chosen items to the album [name], which need not exist yet, and closes the sheet. */
-    fun moveToNewAlbum(name: String, access: ChangeAccess) {
+    /** Moves or copies the chosen items to the album [name], which need not exist yet, and closes the sheet. */
+    fun placeInNewAlbum(name: String, placement: Placement, access: ChangeAccess) {
         val chosen = choosing.value ?: return
         val choice = choice.value ?: return
         close()
-        scope.launch { move(chosen, withContext(worker) { choice.folderFor(name) }, access) }
+        scope.launch { place(placement, chosen, withContext(worker) { choice.folderFor(name) }, access) }
     }
 }

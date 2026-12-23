@@ -8,6 +8,7 @@ import eu.cleargallery.app.core.folder
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.core.isSameAs
 import eu.cleargallery.app.core.undone
+import eu.cleargallery.app.data.CopyResult
 import eu.cleargallery.app.ui.ChangeAccess
 import eu.cleargallery.app.ui.ChangeResult
 import kotlin.coroutines.CoroutineContext
@@ -45,8 +46,9 @@ data class ChangeMessage(
 data class Progress(val kind: ChangeKind, val done: Int, val total: Int)
 
 /**
- * Changing where items are, as the user sees it: past [gate], with [progress], a message of
- * [messenger] and its undo. All of it runs on the thread of [scope], the main thread.
+ * Changing where items are and copying them, as the user sees it: with [progress], a message of
+ * [messenger] and its undo. Only changes pass [gate], a copy needs no leave from Android. All of it
+ * runs on the thread of [scope], the main thread.
  *
  * [changed] is called when the library is to be read again. [worker] is for what takes too long for
  * the main thread. A new library version is followed by [TrashHolder.onLibrary], for the message and
@@ -65,9 +67,9 @@ class ChangeHolder(
     /** Null while nothing is being changed, and until Android has agreed to it. */
     val progress: StateFlow<Progress?> = _progress
 
-    // One change after the other: an undo waits for a running move.
+    // One after the other: an undo waits for a running move or copy.
     private val changing = Mutex()
-    private var moving: Job? = null
+    private var placing: Job? = null
     private var request: Job? = null
 
     /** Whether the library still has the version [then], under which the items were read. */
@@ -76,13 +78,22 @@ class ChangeHolder(
 
     /**
      * Moves to the folder [to] what [pick] returns, items read under the library version [version].
-     * What is there already is left alone. Ignored while another move is running.
+     * What is there already is left alone. Ignored while another move or copy is running.
      */
-    fun move(pick: suspend () -> List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) {
-        if (moving?.isActive == true) return
-        moving = scope.launch {
-            changing.withLock { moveNow(pick(), to, version, access) }
-        }
+    fun move(pick: suspend () -> List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) =
+        place { moveNow(pick(), to, version, access) }
+
+    /**
+     * Copies to the folder [to] what [pick] returns, items read under the library version [version].
+     * It changes no existing file, so Android asks nothing and there is nothing to undo. Ignored while
+     * another move or copy is running.
+     */
+    fun copy(pick: suspend () -> List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) =
+        place { copyNow(pick(), to, version, access) }
+
+    private fun place(run: suspend () -> Unit) {
+        if (placing?.isActive == true) return
+        placing = scope.launch { changing.withLock { run() } }
     }
 
     private suspend fun moveNow(items: List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) {
@@ -104,6 +115,33 @@ class ChangeHolder(
         after(ChangeKind.MOVED, result, changes.size, album, version, access)
     }
 
+    private suspend fun copyNow(items: List<MediaItem>, to: FolderKey, version: String?, access: ChangeAccess) {
+        val held = holds(version, access)
+        // All gone meanwhile: the grid only has to catch up.
+        if (held && items.isEmpty()) return changed()
+        val result = if (!held) {
+            CopyResult(emptyList(), failed = 0, stale = true)
+        } else {
+            // Null if it was cancelled before anything began.
+            stoppable { access.copy(items, to, { holds(version, access) }, progressOf(ChangeKind.COPIED, items.size)) }
+                ?: return
+        }
+        val done = result.done
+        if (done.isNotEmpty()) deselect(done)
+        if (done.isNotEmpty() || result.failed > 0 || result.stale) changed()
+        val note = when {
+            result.noSpace -> ChangeNote.NO_SPACE
+            result.withoutPlace && done.isNotEmpty() -> ChangeNote.WITHOUT_PLACE
+            else -> null
+        }
+        // Cancelled before the first copy was finished.
+        if (done.isEmpty() && result.failed == 0 && !result.stale && note == null) return
+        val album = folderName(to.relativePath)
+        messenger.tell(
+            ChangeMessage(ChangeKind.COPIED, done.size, result.failed, album, undo = false, result.stale, note),
+        )
+    }
+
     /** What Undo does. It asks for nothing: Android still lets the app write to what it agreed to. */
     private suspend fun moveBack(done: List<Change>, version: String?, access: ChangeAccess) {
         val changes = withContext(worker) { done.map { it.undone() } }
@@ -116,28 +154,31 @@ class ChangeHolder(
         request?.cancel()
     }
 
-    /** Makes [changes] in a job of their own, so that [cancel] leaves the rest here running. */
+    private fun progressOf(kind: ChangeKind, total: Int): (Int) -> Unit =
+        { _progress.value = Progress(kind, it, total) }
+
+    /**
+     * Runs [work], which reports to [progress], in a job of its own, so that [cancel] leaves the rest
+     * here running. Null if it was cancelled before it began.
+     */
+    private suspend fun <T : Any> stoppable(work: suspend () -> T): T? {
+        var result: T? = null
+        try {
+            coroutineScope { request = launch { result = work() } }
+        } finally {
+            _progress.value = null
+        }
+        return result
+    }
+
     private suspend fun change(
         kind: ChangeKind,
         changes: List<Change>,
         version: String?,
         access: ChangeAccess,
-    ): ChangeResult {
-        var result: ChangeResult? = null
-        try {
-            coroutineScope {
-                request = launch {
-                    result = access.change(changes, { holds(version, access) }) {
-                        _progress.value = Progress(kind, it, changes.size)
-                    }
-                }
-            }
-        } finally {
-            _progress.value = null
-        }
-        // Cancelled before anything began.
-        return result ?: ChangeResult(emptyList(), declined = true)
-    }
+    ): ChangeResult =
+        stoppable { access.change(changes, { holds(version, access) }, progressOf(kind, changes.size)) }
+            ?: ChangeResult(emptyList(), declined = true)
 
     /** Says what has happened to the [count] items that were asked for. */
     private suspend fun after(

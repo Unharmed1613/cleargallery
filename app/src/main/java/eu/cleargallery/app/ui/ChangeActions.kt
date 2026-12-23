@@ -10,8 +10,11 @@ import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModelProvider
 import eu.cleargallery.app.core.Change
+import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.batches
+import eu.cleargallery.app.data.CopyResult
+import eu.cleargallery.app.data.CopyWriter
 import eu.cleargallery.app.data.uri
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -118,18 +121,29 @@ internal suspend fun <T : Any> resultOn(context: CoroutineContext, block: suspen
     return checkNotNull(result)
 }
 
-/** What changing the folder or name of items needs from Android. */
+/** What copying items and changing their folder or name needs from Android. */
 interface ChangeAccess : MediaAccess {
     /** Makes [changes], see [changeInBatches]: also a cancelled caller learns what was done. */
     suspend fun change(changes: List<Change>, holds: suspend () -> Boolean, onDone: (Int) -> Unit): ChangeResult
+
+    /**
+     * Copies [items] to the folder [to] without asking for anything, see [CopyWriter.copy]: also a
+     * cancelled caller learns what was done.
+     */
+    suspend fun copy(
+        items: List<MediaItem>,
+        to: FolderKey,
+        holds: suspend () -> Boolean,
+        onDone: (Int) -> Unit,
+    ): CopyResult
 
     /** MediaStore's version at this moment, null if it cannot be read. */
     suspend fun libraryVersion(): String?
 }
 
 /**
- * Changes the folder and name of items, never what is in them. Android's question goes through
- * [trash], which shares its screens with this.
+ * Copies items and changes their folder and name, never what is in them. Android's question goes
+ * through [trash], which shares its screens with this.
  */
 class ChangeRequests(
     activity: ComponentActivity,
@@ -137,6 +151,7 @@ class ChangeRequests(
 ) : ChangeAccess, MediaAccess by trash {
     private val context: Context = activity.applicationContext
     private val pending = ViewModelProvider(activity)[PendingRequests::class.java]
+    private val copies = CopyWriter(context)
 
     override suspend fun change(
         changes: List<Change>,
@@ -147,6 +162,13 @@ class ChangeRequests(
             changeInBatches(changes, holds = holds, onDone = onDone, mayWrite = ::mayWrite, ask = ::ask, apply = ::apply)
         }
     }
+
+    override suspend fun copy(
+        items: List<MediaItem>,
+        to: FolderKey,
+        holds: suspend () -> Boolean,
+        onDone: (Int) -> Unit,
+    ): CopyResult = resultOn(Dispatchers.IO) { copies.copy(items, to, holds, onDone) }
 
     override suspend fun libraryVersion(): String? = trash.libraryVersion()
 

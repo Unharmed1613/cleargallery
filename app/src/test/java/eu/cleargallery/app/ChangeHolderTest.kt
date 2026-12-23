@@ -6,13 +6,17 @@ import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.item
 import eu.cleargallery.app.core.undone
+import eu.cleargallery.app.data.CopyResult
+import eu.cleargallery.app.data.copyInOrder
 import eu.cleargallery.app.ui.ChangeAccess
 import eu.cleargallery.app.ui.ChangeResult
 import eu.cleargallery.app.ui.changeInBatches
+import java.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -32,13 +36,22 @@ class ChangeHolderTest {
     private fun movedBack(done: Int, failed: Int, stale: Boolean = false) =
         ChangeMessage(ChangeKind.MOVED_BACK, done, failed, null, undo = false, stale)
 
-    /** Android behind the real order of steps, see [changeInBatches]. */
+    private fun copied(done: Int, failed: Int = 0, stale: Boolean = false, note: ChangeNote? = null) =
+        ChangeMessage(ChangeKind.COPIED, done, failed, "Urlaub", undo = false, stale, note)
+
+    /** Android behind the real order of steps, see [changeInBatches] and [copyInOrder]. */
     private class Access : ChangeAccess {
         val asked = mutableListOf<List<Change>>()
         var manages = true
         var version: String? = "a"
         var agrees = true
         var apply: (Change) -> Boolean = { true }
+
+        /** The items of each call and the folder they were to be copied to. */
+        val copies = mutableListOf<Pair<List<MediaItem>, FolderKey>>()
+        var free: Long? = null
+        var withoutPlace = false
+        var copyItem: suspend (MediaItem) -> Unit = {}
 
         /** Set to keep a request waiting. */
         var waiting: CompletableDeferred<Unit>? = null
@@ -61,6 +74,17 @@ class ChangeHolderTest {
                 },
                 apply = { apply(it) },
             )
+        }
+
+        override suspend fun copy(
+            items: List<MediaItem>,
+            to: FolderKey,
+            holds: suspend () -> Boolean,
+            onDone: (Int) -> Unit,
+        ): CopyResult {
+            copies += items to to
+            return copyInOrder(items, { free }, { it.size }, holds, onDone, onFailure = {}) { copyItem(it) }
+                .copy(withoutPlace = withoutPlace)
         }
 
         override suspend fun libraryVersion() = version
@@ -111,6 +135,9 @@ class ChangeHolderTest {
 
     /** Moves [items], read under the version "a". */
     private fun Screen.move(items: List<MediaItem>, access: Access) = holder.move({ items }, album, "a", access)
+
+    /** Copies [items], read under the version "a". */
+    private fun Screen.copy(items: List<MediaItem>, access: Access) = holder.copy({ items }, album, "a", access)
 
     private fun test(run: suspend TestScope.() -> Unit) = runTest(UnconfinedTestDispatcher()) { run() }
 
@@ -327,5 +354,123 @@ class ChangeHolderTest {
         assertEquals(2, access.asked.size)
         access.waiting!!.complete(Unit)
         assertEquals(listOf(1L, 2L), access.asked.last().map { it.item.id })
+    }
+
+    @Test fun aCopyIsSaidAndClearsTheSelection() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.copy(two, access)
+        assertEquals(listOf(two to album), access.copies)
+        assertEquals(listOf<Message>(copied(2)), screen.said)
+        assertEquals(listOf(listOf(1L, 2L)), screen.deselected)
+        assertEquals(1, screen.changed)
+        assertNull(screen.holder.progress.value)
+    }
+
+    @Test fun whatCouldNotBeCopiedIsSaidAndStaysSelected() = test {
+        val screen = Screen(this)
+        val access = Access().apply { copyItem = { if (it.id == 2L) throw IOException() } }
+        screen.copy(two + item(3, 3000), access)
+        assertEquals(listOf<Message>(copied(2, failed = 1)), screen.said)
+        assertEquals(listOf(listOf(1L, 3L)), screen.deselected)
+    }
+
+    @Test fun ifNothingCouldBeCopiedThatIsSaid() = test {
+        val screen = Screen(this)
+        screen.copy(two, Access().apply { copyItem = { throw IOException() }; withoutPlace = true })
+        // There are no copies that could lack the place.
+        assertEquals(listOf<Message>(copied(0, failed = 2)), screen.said)
+        assertEquals(emptyList<Any>(), screen.deselected)
+    }
+
+    @Test fun withoutEnoughSpaceNothingIsCopied() = test {
+        val screen = Screen(this)
+        var begun = 0
+        screen.copy(two, Access().apply { free = 1; copyItem = { begun++ } })
+        assertEquals(0, begun)
+        assertEquals(listOf<Message>(copied(0, note = ChangeNote.NO_SPACE)), screen.said)
+        assertEquals(emptyList<Any>(), screen.deselected)
+    }
+
+    @Test fun copiesWithoutThePlaceAreSaidToLackIt() = test {
+        val screen = Screen(this)
+        screen.copy(two, Access().apply { withoutPlace = true })
+        assertEquals(listOf<Message>(copied(2, note = ChangeNote.WITHOUT_PLACE)), screen.said)
+    }
+
+    @Test fun copyingNeitherOffersTheMediaAccessNorAsksAndroid() = test {
+        val screen = Screen(this)
+        val access = Access().apply { manages = false }
+        screen.copy(two, access)
+        assertNull(screen.gate.offer.value)
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(listOf<Message>(copied(2)), screen.said)
+    }
+
+    @Test fun whatIsInTheAlbumAlreadyCanBeCopiedThere() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.copy(listOf(item(3, 3000, relativePath = album.relativePath)), access)
+        assertEquals(listOf<Message>(copied(1)), screen.said)
+    }
+
+    @Test fun itemsOfAnotherVersionAreNotCopied() = test {
+        for (live in listOf("b", null)) {
+            val screen = Screen(this)
+            val access = Access().apply { version = live }
+            screen.copy(two, access)
+            assertEquals(emptyList<Any>(), access.copies)
+            assertEquals(listOf<Message>(copied(0, stale = true)), screen.said)
+            assertEquals(1, screen.changed)
+        }
+    }
+
+    @Test fun aVersionThatChangesWhileCopyingStopsIt() = test {
+        val screen = Screen(this)
+        val access = Access()
+        access.copyItem = { access.version = "b" }
+        screen.copy(two, access)
+        assertEquals(listOf<Message>(copied(1, stale = true)), screen.said)
+        assertEquals(listOf(listOf(1L)), screen.deselected)
+    }
+
+    @Test fun cancellingACopyKeepsAndReportsWhatIsFinished() = test {
+        val screen = Screen(this)
+        val access = Access()
+        access.copyItem = {
+            if (it.id == 3L) {
+                screen.holder.cancel()
+                awaitCancellation()
+            }
+        }
+        screen.copy((1L..10).map { item(it, it) }, access)
+        assertEquals(listOf<Message>(copied(2)), screen.said)
+        assertEquals(listOf(listOf(1L, 2L)), screen.deselected)
+        assertNull(screen.holder.progress.value)
+    }
+
+    @Test fun cancellingTheFirstCopySaysNothing() = test {
+        val screen = Screen(this)
+        val access = Access().apply { copyItem = { screen.holder.cancel(); awaitCancellation() } }
+        screen.copy(two, access)
+        assertEquals(emptyList<Message>(), screen.said)
+        assertEquals(emptyList<Any>(), screen.deselected)
+    }
+
+    @Test fun copyingShowsItsProgress() = test {
+        val screen = Screen(this)
+        val seen = mutableListOf<Progress?>()
+        screen.copy(two, Access().apply { copyItem = { seen += screen.holder.progress.value } })
+        assertEquals(listOf(Progress(ChangeKind.COPIED, 0, 2), Progress(ChangeKind.COPIED, 1, 2)), seen)
+    }
+
+    @Test fun aCopyWhileAMoveIsRunningIsIgnored() = test {
+        val screen = Screen(this)
+        val access = Access().apply { waiting = CompletableDeferred() }
+        screen.move(two, access)
+        screen.copy(two, access)
+        access.waiting!!.complete(Unit)
+        assertEquals(emptyList<Any>(), access.copies)
+        assertEquals(listOf<Message>(moved(2)), screen.said)
     }
 }

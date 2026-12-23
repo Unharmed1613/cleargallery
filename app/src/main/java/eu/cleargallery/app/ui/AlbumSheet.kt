@@ -73,9 +73,6 @@ import eu.cleargallery.app.ui.theme.LocalClearColors
 
 private val PICTURE = 48.dp
 
-/** What can be done in the sheet so far. */
-private val PLACEMENTS = listOf(Placement.MOVE)
-
 private val Placement.label get() = when (this) {
     Placement.MOVE -> R.string.move
     Placement.COPY -> R.string.copy
@@ -93,8 +90,8 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
     val open by model.albums.choice.collectAsStateWithLifecycle()
     val choice = open ?: return
     val colors = LocalClearColors.current
-    val placement = Placement.MOVE
-    val blocked = choice.limit != null
+    var wanted by rememberSaveable { mutableStateOf(Placement.MOVE) }
+    val placement = if (choice.limit == null) wanted else Placement.COPY
     var naming by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -113,7 +110,7 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
                         modifier = Modifier.padding(horizontal = 24.dp).semantics { heading() },
                     )
                 }
-                item { PlacementRow(placement) { !blocked } }
+                item { PlacementRow(placement, mayMove = choice.limit == null) { wanted = it } }
                 choice.limit?.let { limit ->
                     item {
                         Text(
@@ -124,31 +121,33 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
                         )
                     }
                 }
-                if (!blocked) {
-                    item { NewAlbumRow { naming = true } }
-                    items(choice.targets, key = { "${it.volume}:${it.relativePath}" }) { folder ->
-                        FolderRow(folder, choice.cardNames[folder.volume]) { model.albums.moveTo(folder.key, access) }
+                item { NewAlbumRow { naming = true } }
+                items(choice.targetsFor(placement), key = { "${it.volume}:${it.relativePath}" }) { folder ->
+                    FolderRow(folder, choice.cardNames[folder.volume]) {
+                        model.albums.placeIn(folder.key, placement, access)
                     }
                 }
             }
         }
     }
-    if (naming && !blocked) {
-        NewAlbumDialog(onDismiss = { naming = false }) { name -> model.albums.moveToNewAlbum(name, access) }
+    if (naming) {
+        NewAlbumDialog(onDismiss = { naming = false }) { name ->
+            model.albums.placeInNewAlbum(name, placement, access)
+        }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PlacementRow(selected: Placement, enabled: (Placement) -> Boolean) {
+private fun PlacementRow(selected: Placement, mayMove: Boolean, onSelect: (Placement) -> Unit) {
     val colors = LocalClearColors.current
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
-        PLACEMENTS.forEachIndexed { index, placement ->
+        Placement.entries.forEachIndexed { index, placement ->
             SegmentedButton(
                 selected = placement == selected,
-                onClick = {},
-                shape = SegmentedButtonDefaults.itemShape(index, PLACEMENTS.size),
-                enabled = enabled(placement),
+                onClick = { onSelect(placement) },
+                shape = SegmentedButtonDefaults.itemShape(index, Placement.entries.size),
+                enabled = placement == Placement.COPY || mayMove,
                 colors = SegmentedButtonDefaults.colors(
                     activeContainerColor = colors.tint,
                     activeContentColor = colors.heading,

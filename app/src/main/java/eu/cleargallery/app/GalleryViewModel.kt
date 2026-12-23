@@ -24,6 +24,7 @@ import androidx.lifecycle.viewModelScope
 import eu.cleargallery.app.core.Folder
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.Picked
+import eu.cleargallery.app.core.Placement
 import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.daysLeft
@@ -440,8 +441,12 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         folders = folders,
         version = { media.items.value?.version },
         libraryChanged = trasher::libraryChanged,
-        move = { chosen, to, access ->
-            changer.move(picker(chosen.ids, chosen.version), to, chosen.version, access)
+        place = { placement, chosen, to, access ->
+            val pick = picker(chosen.ids, chosen.version)
+            when (placement) {
+                Placement.MOVE -> changer.move(pick, to, chosen.version, access)
+                Placement.COPY -> changer.copy(pick, to, chosen.version, access)
+            }
         },
     )
 
@@ -517,11 +522,17 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         val changed = when (message.kind) {
             ChangeKind.MOVED -> listOf(text(R.plurals.moved, message.done), text(R.plurals.not_moved, message.failed))
             ChangeKind.MOVED_BACK -> listOf(text(R.plurals.not_moved_back, message.failed))
-            // Nothing copies or renames yet.
-            ChangeKind.COPIED, ChangeKind.RENAMED -> emptyList()
+            ChangeKind.COPIED -> listOf(text(R.plurals.copied, message.done), text(R.plurals.not_copied, message.failed))
+            // Nothing renames yet.
+            ChangeKind.RENAMED -> emptyList()
+        }
+        val note = when (message.note) {
+            ChangeNote.NO_SPACE -> resources.getString(R.string.no_space)
+            ChangeNote.WITHOUT_PLACE -> resources.getString(R.string.copied_without_place)
+            null -> null
         }
         val stale = if (message.stale) resources.getString(R.string.library_changed) else null
-        return (changed + stale).filterNotNull().joinToString("\n")
+        return (changed + note + stale).filterNotNull().joinToString("\n")
     }
 
     val trashOpen: StateFlow<Boolean> = saved.getStateFlow(TRASH, false)
