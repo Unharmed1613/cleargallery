@@ -4,6 +4,7 @@ import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.item
 import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.TrashResult
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -55,6 +56,9 @@ class TrashHolderTest {
         /** Completed with true when the user taps undo on the message of the same place in [said]. */
         val taps = mutableListOf<CompletableDeferred<Boolean>>()
         val deselected = mutableListOf<List<Long>>()
+
+        /** The messages that were taken off the screen before the user was done with them. */
+        val dismissed = mutableListOf<TrashMessage>()
         var cleared = 0
         var changed = 0
         val holder = TrashHolder(
@@ -64,7 +68,13 @@ class TrashHolderTest {
             setOffered = { offered = true },
             say = { message ->
                 said += message
-                CompletableDeferred<Boolean>().also { taps += it }.await()
+                val tap = CompletableDeferred<Boolean>().also { taps += it }
+                try {
+                    tap.await()
+                } catch (e: CancellationException) {
+                    dismissed += message
+                    throw e
+                }
             },
             deselect = { items -> deselected += items.map { it.id } },
             clearSelection = { cleared++ },
@@ -281,5 +291,63 @@ class TrashHolderTest {
             TrashMessage(restoring = true, done = 0, failed = 2, unchecked = 0, undo = false, stale = true),
             screen.said.last(),
         )
+    }
+
+    @Test fun theMessageThatTheLibraryChangedStaysWhenTheListFollows() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access()
+        screen.holder.onLibrary("a")
+        access.version = "b"
+        screen.delete(two, access)
+        screen.holder.onLibrary("b")
+        assertEquals(listOf(stale), screen.said)
+        assertEquals(emptyList<TrashMessage>(), screen.dismissed)
+    }
+
+    @Test fun aMessageWithUndoGoesWithItsVersion() = test {
+        val screen = Screen(this).apply { offered = true }
+        screen.holder.onLibrary("a")
+        screen.delete(two, Access())
+        screen.holder.onLibrary("b")
+        assertEquals(screen.said, screen.dismissed)
+    }
+
+    @Test fun aSecondRestoreWhileOneIsRunningIsIgnored() = test {
+        val screen = Screen(this)
+        val access = Access().apply { waiting = CompletableDeferred() }
+        screen.holder.restore({ two }, 2, "a", access)
+        screen.holder.restore({ two }, 2, "a", access)
+        assertEquals(1, access.asked.size)
+    }
+
+    @Test fun whatIsBackAlreadyIsNotReportedAsFailed() = test {
+        val screen = Screen(this)
+        val access = Access().apply { result = { TrashResult(emptyList(), declined = false, already = 2) } }
+        screen.holder.restore({ two }, 2, "a", access)
+        assertEquals(emptyList<TrashMessage>(), screen.said)
+        assertEquals(1, screen.changed)
+    }
+
+    @Test fun aRestoreOfAnotherVersionAsksForNothingAndSaysSo() = test {
+        val screen = Screen(this)
+        val access = Access().apply { version = "b" }
+        screen.holder.restore({ emptyList() }, 2, "a", access)
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(
+            TrashMessage(restoring = true, done = 0, failed = 2, unchecked = 0, undo = false, stale = true),
+            screen.said.single(),
+        )
+    }
+
+    @Test fun otherUsesOfNumbersNeedTheirVersionToo() = test {
+        val screen = Screen(this)
+        var used = 0
+        screen.holder.withCurrent("a", { "a" }) { used++ }
+        for ((version, live) in listOf("a" to "b", "a" to null, null to "a")) {
+            screen.holder.withCurrent(version, { live }) { used++ }
+        }
+        assertEquals(1, used)
+        assertEquals(listOf(stale, stale, stale), screen.said)
+        assertEquals(3, screen.changed)
     }
 }

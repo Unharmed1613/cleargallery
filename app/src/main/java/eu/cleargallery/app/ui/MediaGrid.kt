@@ -162,6 +162,7 @@ fun MediaGrid(
     onSelect: (Set<Long>) -> Unit,
     modifier: Modifier = Modifier,
     complete: Boolean = true,
+    version: String? = null,
     badge: ((MediaItem) -> String)? = null,
 ) {
     val locale = LocalConfiguration.current.locales[0]
@@ -196,7 +197,7 @@ fun MediaGrid(
 
         LazyColumn(
             Modifier.fillMaxSize()
-                .swipeSelection(swipe, timeline, complete, columns, gapPx, listState, { selected }, { select(it) }),
+                .swipeSelection(swipe, timeline, complete, version, columns, gapPx, listState, { selected }, { select(it) }),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(GAP),
         ) {
@@ -420,6 +421,7 @@ private fun Modifier.swipeSelection(
     held: MutableState<Swipe?>,
     timeline: Timeline,
     complete: Boolean,
+    version: String?,
     columns: Int,
     gapPx: Int,
     listState: LazyListState,
@@ -428,6 +430,7 @@ private fun Modifier.swipeSelection(
 ): Modifier {
     val current by rememberUpdatedState(timeline)
     val isComplete by rememberUpdatedState(complete)
+    val currentVersion by rememberUpdatedState(version)
     val currentColumns by rememberUpdatedState(columns)
     val rtl by rememberUpdatedState(LocalLayoutDirection.current == LayoutDirection.Rtl)
     val haptic = LocalHapticFeedback.current
@@ -444,7 +447,7 @@ private fun Modifier.swipeSelection(
 
     fun update(swipe: Swipe) {
         val to = itemAt(swipe.at, clamp = true) ?: return
-        swipe.selection.moveTo(current, to, isComplete)?.let(onSelect)
+        swipe.selection.moveTo(current, to, isComplete, currentVersion)?.let(onSelect)
     }
 
     val density = LocalDensity.current
@@ -475,7 +478,7 @@ private fun Modifier.swipeSelection(
             // A tap that stops a fling is not the start of a selection.
             if (listState.isScrollInProgress || !heldStill(down)) return@awaitEachGesture
             val start = itemAt(down.position, clamp = false) ?: return@awaitEachGesture
-            val begun = Swipe(SwipeSelection(current.items[start], selection()), down.position)
+            val begun = Swipe(SwipeSelection(current.items[start], selection(), currentVersion), down.position)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             // Selects the held item itself.
             update(begun)

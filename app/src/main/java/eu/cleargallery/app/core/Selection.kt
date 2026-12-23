@@ -58,7 +58,7 @@ fun itemIndexAt(timeline: Timeline, row: Int, column: Int, clamp: Boolean): Int?
  * One swipe from [anchor] on, with [base] selected when it began. The library can change under the
  * finger, so the anchor is an item and not a place in the timeline.
  */
-class SwipeSelection(private val anchor: MediaItem, private var base: Set<Long>) {
+class SwipeSelection(private val anchor: MediaItem, private var base: Set<Long>, private val version: String?) {
     private var timeline: Timeline? = null
     private var last = -1
 
@@ -66,7 +66,9 @@ class SwipeSelection(private val anchor: MediaItem, private var base: Set<Long>)
      * The selection with the finger on the item at [to] of [now], null if it stays as it is. What has
      * vanished from a [complete] timeline is dropped. Walks the timeline once after each change of it.
      */
-    fun moveTo(now: Timeline, to: Int, complete: Boolean): Set<Long>? {
+    fun moveTo(now: Timeline, to: Int, complete: Boolean, version: String?): Set<Long>? {
+        // Under another version the numbers picked so far can stand for other items.
+        if (version != this.version) return null
         val items = now.items
         if (now !== timeline) {
             if (timeline != null && complete) {
@@ -87,6 +89,16 @@ class SwipeSelection(private val anchor: MediaItem, private var base: Set<Long>)
             override fun get(index: Int) = items[index].id
         }
         return dragSelection(base, ids, at, to)
+    }
+}
+
+/** The selected numbers and the library version they were picked under. */
+class Picked(val ids: Set<Long>, val version: String?) {
+    /** The numbers as far as they mean something under [version]: under another one they do not. */
+    fun idsFor(version: String?): Set<Long> = if (version == this.version) ids else emptySet()
+
+    companion object {
+        val NONE = Picked(emptySet(), null)
     }
 }
 

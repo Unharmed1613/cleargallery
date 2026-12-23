@@ -89,8 +89,12 @@ private val BAR_HEIGHT = 64.dp
  * phone keeps both.
  */
 @Stable
-class ViewerPosition(items: List<MediaItem>, page: Int) {
+class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
     var items by mutableStateOf(items)
+        private set
+
+    /** The library version [items] were read under. It changes only together with them. */
+    var version = version
         private set
     val pager = PagerState(currentPage = page) { this.items.size }
 
@@ -98,10 +102,12 @@ class ViewerPosition(items: List<MediaItem>, page: Int) {
 
     /**
      * Takes over [new] with the open picture kept on screen, or its neighbour if it is gone. While [new]
-     * is not [complete], a missing picture proves nothing and nothing changes. False if nothing is left.
+     * is not [complete], a missing picture proves nothing and nothing changes. False if nothing is left,
+     * or if [new] is of another library version, where the same number can be another picture.
      */
-    suspend fun adopt(new: List<MediaItem>, complete: Boolean): Boolean {
+    suspend fun adopt(new: List<MediaItem>, complete: Boolean, newVersion: String?): Boolean {
         while (new !== items) {
+            if (version != null && newVersion != null && version != newVersion) return false
             // A page must not move under the finger.
             snapshotFlow { pager.isScrollInProgress }.first { !it }
             val old = items
@@ -116,6 +122,7 @@ class ViewerPosition(items: List<MediaItem>, page: Int) {
             if (page == null) return false
             // Both at once, so that no other picture shows in between.
             items = new
+            version = newVersion
             pager.requestScrollToPage(page)
         }
         return true
@@ -163,7 +170,7 @@ private fun Restore(model: GalleryViewModel, grid: GridModel?) {
         val wasViewed = model.viewedBefore()
         val page = withContext(Dispatchers.Default) { items.indexOfFirst(wasViewed) }
         if (page >= 0) {
-            model.restoreViewer(items, page)
+            model.restoreViewer(items, page, grid.version)
         } else if (grid.complete) {
             model.closeViewer()
         }
@@ -176,7 +183,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
     val latest by rememberUpdatedState(grid)
     LaunchedEffect(position) {
         snapshotFlow { latest }.filterNotNull().collectLatest {
-            if (!position.adopt(it.timeline.items, it.complete)) model.closeViewer()
+            if (!position.adopt(it.timeline.items, it.complete, it.version)) model.closeViewer()
         }
     }
     LaunchedEffect(position) {
@@ -249,7 +256,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                 if (item.kind == Kind.PHOTO) {
                     OverflowMenu {
                         position.current?.let { open ->
-                            model.withItem(open) { if (it.kind == Kind.PHOTO) context.useAs(it) }
+                            model.withItem(open, position.version) { if (it.kind == Kind.PHOTO) context.useAs(it) }
                         }
                     }
                 }
@@ -269,7 +276,9 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     label = R.string.share,
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) {
                         model.video.pause()
-                        position.current?.let { open -> model.withItem(open) { context.share(listOf(it)) } }
+                        position.current?.let { open ->
+                            model.withItem(open, position.version) { context.share(listOf(it)) }
+                        }
                     },
                 )
                 BarAction(
@@ -277,7 +286,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     label = R.string.favorite,
                     modifier = Modifier.weight(1f).toggleable(favorite, role = Role.Switch) { on ->
                         // The item as it is now: after a rename an older one no longer finds its mark.
-                        position.current?.let { model.setFavorite(listOf(it), on) }
+                        position.current?.let { model.setFavorite(it, position.version, on) }
                     },
                 )
                 BarAction(
@@ -290,7 +299,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     label = R.string.delete,
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) {
                         model.video.pause()
-                        position.current?.let { model.delete(it, trash) }
+                        position.current?.let { model.delete(it, position.version, trash) }
                     },
                 )
             }

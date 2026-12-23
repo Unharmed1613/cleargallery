@@ -26,4 +26,11 @@ class DeselectTest {
         )
         assertEquals(setOf<Long>(3, 4), selection)
     }
+
+    @Test fun numbersSayNothingUnderAnotherVersion() {
+        val picked = Picked(setOf(1, 2), "a")
+        assertEquals(setOf<Long>(1, 2), picked.idsFor("a"))
+        assertEquals(emptySet<Long>(), picked.idsFor("b"))
+        assertEquals(emptySet<Long>(), picked.idsFor(null))
+    }
 }

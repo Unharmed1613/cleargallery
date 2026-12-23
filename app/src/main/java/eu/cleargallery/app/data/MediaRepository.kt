@@ -164,7 +164,10 @@ class MediaRepository(
 
     private suspend fun load() {
         try {
-            publishLibrary(_items, ::readState, ::queryItems)
+            val versioned = publishLibrary(_items, ::readState, ::queryItems)
+            currentCoroutineContext().ensureActive()
+            // Without a version nothing can be deleted, so such a list is read again next time.
+            if (!versioned) covered = null
         } catch (e: Exception) {
             // A replaced read ends here too: it must neither log nor touch what the newer one covers.
             currentCoroutineContext().ensureActive()
@@ -335,13 +338,13 @@ internal fun newestOf(dated: List<MediaItem>, undated: List<MediaItem>, limit: I
 
 /**
  * Reads the library into [state]. While there is nothing to show yet, the newest items come first.
- * A failing [query] leaves [state] as it was.
+ * A failing [query] leaves [state] as it was. False if the list that was read has no version.
  */
 internal suspend fun publishLibrary(
     state: MutableStateFlow<MediaList?>,
     readState: () -> ReadState = { ReadState() },
     query: suspend (limit: Int?) -> List<MediaItem>,
-) {
+): Boolean {
     suspend fun read(limit: Int?): MediaList {
         val before = readState()
         val items = query(limit)
@@ -355,5 +358,7 @@ internal suspend fun publishLibrary(
         )
     }
     if (state.value == null) state.value = read(FIRST_ITEMS)
-    state.value = read(null)
+    val all = read(null)
+    state.value = all
+    return all.version != null
 }

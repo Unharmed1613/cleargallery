@@ -178,4 +178,12 @@ class TrashActionsTest {
         assertEquals(emptyList<Long>(), result.ids())
         assertEquals(3, result.unchecked)
     }
+
+    @Test fun whatIsAlreadyWhereItShouldBeIsNeitherDoneNorFailed() = runTest {
+        val library = Library(3).apply { trashed[1] = true; trashed.remove(3) }
+        val result = library.move(items(1, 2, 3), false)
+        assertEquals(listOf<Long>(1), result.ids())
+        assertEquals(1, result.already)
+        assertEquals(0, result.failed)
+    }
 }

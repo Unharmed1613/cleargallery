@@ -54,7 +54,9 @@ class TrashHolder(
     private var version: String? = null
 
     private var message: Job? = null
+    private var messageUndoes = false
     private var deleting: Job? = null
+    private var restoring: Job? = null
 
     fun onLibrary(now: String?) {
         if (now == null) return
@@ -62,8 +64,8 @@ class TrashHolder(
         version = now
         if (before == null || before == now) return
         clearSelection()
-        // Takes the undo with it.
-        message?.cancel()
+        // Takes the undo with it. Other messages stay, also the one about this change.
+        if (messageUndoes) message?.cancel()
         _offer.value?.complete(null)
     }
 
@@ -101,10 +103,37 @@ class TrashHolder(
      * the user asked for.
      */
     fun restore(pick: suspend () -> List<MediaItem>, count: Int, version: String?, access: TrashAccess) {
-        scope.launch {
+        if (restoring?.isActive == true) return
+        restoring = scope.launch {
             val items = pick()
-            val result = access.setTrashed(items, false) { holds(version, access) }
+            val result =
+                if (holds(version, access)) access.setTrashed(items, false) { holds(version, access) } else STALE
             after(result, restoring = true, count, version, access)
+        }
+    }
+
+    /**
+     * Runs [use] if the library still has [version], under which its numbers were picked, and says so
+     * if not. [live] reads MediaStore's version at this moment.
+     */
+    fun withCurrent(version: String?, live: suspend () -> String?, use: suspend () -> Unit) {
+        scope.launch {
+            if (version != null && live() == version) use() else libraryChanged()
+        }
+    }
+
+    /** Says that the library has changed, for a tap that could not be followed because of it. */
+    fun libraryChanged() {
+        changed()
+        tell(TrashMessage(restoring = false, done = 0, failed = 0, unchecked = 0, undo = false, stale = true))
+    }
+
+    /** Shows [next] in place of the message before and runs [onUndo] if the user asks for it. */
+    private fun tell(next: TrashMessage, onUndo: () -> Unit = {}) {
+        message?.cancel()
+        messageUndoes = next.undo
+        message = scope.launch {
+            if (say(next) && next.undo) onUndo()
         }
     }
 
@@ -135,16 +164,16 @@ class TrashHolder(
         if (done.isNotEmpty()) deselect(done)
         if (done.isNotEmpty() || !result.declined) changed()
         // Whatever was asked for and did not come back is to be said, also if it has vanished.
-        val failed = if (restoring && !result.declined) count - done.size - result.unchecked else result.failed
+        val failed = if (restoring && !result.declined) {
+            (count - done.size - result.unchecked - result.already).coerceAtLeast(0)
+        } else {
+            result.failed
+        }
         // A restore that worked shows itself.
         val told = if (restoring) 0 else done.size
         if (told == 0 && failed == 0 && result.unchecked == 0 && !result.stale) return
         val undo = !restoring && done.isNotEmpty() && holds(version, access)
         val next = TrashMessage(restoring, done.size, failed, result.unchecked, undo, result.stale)
-        // A newer message takes the place of the one before.
-        message?.cancel()
-        message = scope.launch {
-            if (say(next) && undo) restore({ done }, done.size, version, access)
-        }
+        tell(next) { restore({ done }, done.size, version, access) }
     }
 }

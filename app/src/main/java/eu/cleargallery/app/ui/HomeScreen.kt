@@ -208,6 +208,7 @@ private fun Grid(
         // shorter than the place the list is at, and that place would be lost.
         grid.columns != columns -> Unit
         else -> {
+            LaunchedEffect(grid.version) { model.keepSelection(grid.version) }
             Snapshot.withoutReadObservation { position.follow(grid) }
             model.reveal?.let { item ->
                 LaunchedEffect(item, grid) {
@@ -223,8 +224,9 @@ private fun Grid(
                 today = calendar.today,
                 zone = grid.zone,
                 onOpen = { model.openViewer(grid, it) },
-                selection = model.selection,
-                onSelect = model::select,
+                selection = model.selectionFor(grid.version),
+                onSelect = { model.select(it, grid.version) },
+                version = grid.version,
                 complete = grid.complete,
             )
         }

@@ -41,7 +41,8 @@ import kotlinx.coroutines.withContext
  * [declined] says that the user refused a request, [failed] counts what was not moved although they
  * did not, and [unchecked] what they agreed to but what could not be looked up afterwards. [stale]
  * says that no further request was made because the library's version is no longer the one of the
- * items. Items that were gone before are in none of them.
+ * items. [already] counts what was where it should be before anything was asked. Items that were gone
+ * before are in none of them.
  */
 data class TrashResult(
     val done: List<MediaItem>,
@@ -49,6 +50,7 @@ data class TrashResult(
     val failed: Int = 0,
     val unchecked: Int = 0,
     val stale: Boolean = false,
+    val already: Int = 0,
 )
 
 /** Before a check is tried a second time. */
@@ -75,6 +77,7 @@ internal suspend fun moveInBatches(
     val done = ArrayList<MediaItem>()
     var failed = 0
     var unchecked = 0
+    var already = 0
     val batches = batches(items, size)
     fun after(index: Int) = batches.drop(index + 1).sumOf { it.size }
 
@@ -100,10 +103,15 @@ internal suspend fun moveInBatches(
         try {
             // What has vanished meanwhile is left out.
             val there = inState(batch, !trashed)
-            if (!holds()) return TrashResult(done, declined = false, failed, unchecked, stale = true)
+            if (!holds()) return TrashResult(done, declined = false, failed, unchecked, stale = true, already)
             request = batch.filter { it.key in there }
+            if (request.size < batch.size) {
+                val missing = batch.filter { it.key !in there }
+                val arrived = inState(missing, trashed)
+                already += missing.count { it.key in arrived }
+            }
             if (request.isEmpty()) continue
-            if (!ask(request)) return TrashResult(done, declined = true, failed, unchecked)
+            if (!ask(request)) return TrashResult(done, declined = true, failed, unchecked, already = already)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -114,7 +122,8 @@ internal suspend fun moveInBatches(
         val check = check(request)
         // Without a check nothing more is asked for.
         if (check == null || !holds()) {
-            return TrashResult(done, declined = false, failed + after(index), unchecked + request.size)
+            val open = unchecked + request.size
+            return TrashResult(done, declined = false, failed + after(index), open, already = already)
         }
         for (item in request) {
             when (item.key) {
@@ -125,7 +134,7 @@ internal suspend fun moveInBatches(
             }
         }
     }
-    return TrashResult(done, declined = false, failed, unchecked)
+    return TrashResult(done, declined = false, failed, unchecked, already = already)
 }
 
 /** What moving to the trash needs from Android. */

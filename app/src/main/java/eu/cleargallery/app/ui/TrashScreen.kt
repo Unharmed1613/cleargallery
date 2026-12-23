@@ -138,6 +138,7 @@ fun TrashScreen(model: GalleryViewModel, requests: TrashRequests) {
 @Composable
 private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Long, Int>, onOpen: (MediaItem) -> Unit) {
     val position = model.trashPosition
+    LaunchedEffect(grid.version) { model.keepSelection(grid.version) }
     Snapshot.withoutReadObservation { position.follow(grid) }
     val calendar by model.calendar.collectAsStateWithLifecycle()
     val resources = LocalResources.current
@@ -149,8 +150,9 @@ private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Lo
         today = calendar.today,
         zone = grid.zone,
         onOpen = onOpen,
-        selection = model.selection,
-        onSelect = model::select,
+        selection = model.selectionFor(grid.version),
+        onSelect = { model.select(it, grid.version) },
+        version = grid.version,
         badge = { item ->
             val days = daysLeft[item.id] ?: 0
             resources.getQuantityString(R.plurals.days_left, days, days)
