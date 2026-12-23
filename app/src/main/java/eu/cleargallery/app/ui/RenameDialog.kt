@@ -40,10 +40,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -227,8 +226,9 @@ private fun NameField(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(focus)
-                // Without the label on screen, TalkBack still says what the field is for, as with it.
-                .then(if (showLabel) Modifier else Modifier.semantics { this.text = AnnotatedString(labelText) }),
+                // Without the label on screen, TalkBack still says what the field is for. Not as its text:
+                // Android would then no longer take it for a field to type in.
+                .then(if (showLabel) Modifier else Modifier.semantics { hintText = labelText }),
         )
     }
 }
