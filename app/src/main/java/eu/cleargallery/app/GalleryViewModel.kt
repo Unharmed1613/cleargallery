@@ -22,6 +22,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import eu.cleargallery.app.core.Folder
+import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.NameProblem
 import eu.cleargallery.app.core.Picked
@@ -36,6 +37,7 @@ import eu.cleargallery.app.core.key
 import eu.cleargallery.app.core.namesByVolume
 import eu.cleargallery.app.core.renameProblem
 import eu.cleargallery.app.core.timelineOrder
+import eu.cleargallery.app.core.withoutHidden
 import eu.cleargallery.app.data.Hints
 import eu.cleargallery.app.data.MediaList
 import eu.cleargallery.app.data.Thumbnails
@@ -84,10 +86,18 @@ data class GridModel(
     val complete: Boolean,
     /** MediaStore's version the items were read under. Their numbers mean nothing under another one. */
     val version: String?,
+    /** There are items, but every one of them is in a hidden folder. */
+    val allHidden: Boolean = false,
 )
 
 /** What a timeline is built from. */
-private class Shown(val source: Source, val items: List<MediaItem>, val complete: Boolean, val version: String?)
+private class Shown(
+    val source: Source,
+    val items: List<MediaItem>,
+    val complete: Boolean,
+    val version: String?,
+    val allHidden: Boolean = false,
+)
 
 /**
  * The folders with the card names of their volumes, see [namesByVolume]. Not a data class: the flow
@@ -173,9 +183,19 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     var reveal by mutableStateOf<MediaItem?>(null)
         private set
 
-    val timeline: StateFlow<GridModel?> = models(media.items.map { list ->
-        list?.let { Shown(Source.All, it.items, it.complete, it.version) }
-    })
+    /** The folders left out of the timeline, null until they have been read. */
+    val hidden: StateFlow<Set<FolderKey>?> = app.hidden
+
+    // Nothing before the hidden folders are known, so that nothing of them ever flashes up.
+    val timeline: StateFlow<GridModel?> = models(
+        combine(media.items, hidden.filterNotNull()) { list, hidden ->
+            list?.let {
+                val items = withoutHidden(it.items, hidden)
+                val allHidden = items.isEmpty() && it.items.isNotEmpty()
+                Shown(Source.All, items, it.complete, it.version, allHidden)
+            }
+        },
+    )
 
     val folders: StateFlow<FolderList?> = media.items
         .map { list ->
@@ -214,7 +234,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         combine(input, columns, _calendar.map { it.zone }.distinctUntilChanged()) { shown, columns, zone ->
             if (shown == null || columns == 0) return@combine null
             val timeline = buildTimeline(shown.items, columns, zone)
-            GridModel(shown.source, timeline, columns, zone, shown.complete, shown.version)
+            GridModel(shown.source, timeline, columns, zone, shown.complete, shown.version, shown.allHidden)
         }
             .filterNotNull()
             // Sorting many items takes too long for the main thread.
@@ -608,6 +628,11 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     // In the scope of the process: leaving right after the tap must not cancel the write.
     fun setFavorite(items: List<MediaItem>, on: Boolean) {
         favorites.launchSet(app.scope, items, on)
+    }
+
+    // In the scope of the process, like the favorites.
+    fun setHidden(folder: Source.InFolder, on: Boolean) {
+        app.scope.launch { app.settings.setHidden(FolderKey(folder.volume, folder.relativePath), on) }
     }
 
     fun openFolder(folder: Source.InFolder) {

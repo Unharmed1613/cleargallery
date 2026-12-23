@@ -11,6 +11,17 @@ val MediaItem.folder: FolderKey get() = FolderKey(volume, relativePath)
 infix fun FolderKey.isSameAs(other: FolderKey): Boolean =
     volume == other.volume && relativePath.equals(other.relativePath, ignoreCase = true)
 
+/**
+ * [items] without those in one of the [hidden] folders, not counting their subfolders: the same list if
+ * nothing is hidden. Folders are told apart exactly, as [foldersOf] does.
+ */
+fun withoutHidden(items: List<MediaItem>, hidden: Set<FolderKey>): List<MediaItem> {
+    if (hidden.isEmpty()) return items
+    // Paths by volume, so that no key has to be built for each item.
+    val paths = hidden.groupBy({ it.volume }, { it.relativePath }).mapValues { it.value.toHashSet() }
+    return items.filterNot { paths[it.volume]?.contains(it.relativePath) == true }
+}
+
 /** What an item is to become. The file's content stays. */
 data class Change(val item: MediaItem, val to: FolderKey, val name: String)
 

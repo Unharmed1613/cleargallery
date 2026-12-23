@@ -37,7 +37,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Folder
+import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.folderName
+import eu.cleargallery.app.core.key
 import eu.cleargallery.app.ui.theme.LocalClearColors
 
 private val TILE = 150.dp
@@ -61,6 +63,7 @@ fun FoldersScreen(
     folders: List<Folder>,
     state: LazyGridState,
     cardNames: Map<String, String?>,
+    hidden: Set<FolderKey>,
     onOpen: (Folder) -> Unit,
 ) {
     // The grid keeps the folder in view by its key. At the very top it shall stay at the top instead.
@@ -80,13 +83,14 @@ fun FoldersScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         items(folders, key = { "${it.volume}:${it.relativePath}" }) { folder ->
-            FolderTile(folder, folderTitle(folder.relativePath, cardNames[folder.volume]), onOpen)
+            val title = folderTitle(folder.relativePath, cardNames[folder.volume])
+            FolderTile(folder, title, folder.key in hidden, onOpen)
         }
     }
 }
 
 @Composable
-private fun FolderTile(folder: Folder, title: FolderTitle, onOpen: (Folder) -> Unit) {
+private fun FolderTile(folder: Folder, title: FolderTitle, hidden: Boolean, onOpen: (Folder) -> Unit) {
     val colors = LocalClearColors.current
     val shape = RoundedCornerShape(12.dp)
     val sizePx = with(LocalDensity.current) { (TILE * 1.5f).roundToPx() }
@@ -119,7 +123,16 @@ private fun FolderTile(folder: Folder, title: FolderTitle, onOpen: (Folder) -> U
             style = MaterialTheme.typography.bodySmall,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+            modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = if (hidden) 0.dp else 4.dp),
         )
+        // Read by TalkBack as part of the tile.
+        if (hidden) {
+            Text(
+                stringResource(R.string.folder_hidden),
+                color = colors.body,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+            )
+        }
     }
 }

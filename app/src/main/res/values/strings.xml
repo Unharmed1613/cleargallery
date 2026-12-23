@@ -148,4 +148,8 @@
     <string name="not_renamed">The name could not be changed.</string>
     <string name="no_space">There is not enough free space.</string>
     <string name="copied_without_place">The copies lack the place, because access to it is not allowed.</string>
+    <string name="timeline_all_hidden">All folders are hidden from the timeline.</string>
+    <string name="hide_from_timeline">Hide from timeline</string>
+    <string name="show_in_timeline">Show in timeline</string>
+    <string name="folder_hidden">Hidden</string>
 </resources>

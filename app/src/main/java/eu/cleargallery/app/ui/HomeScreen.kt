@@ -77,6 +77,7 @@ import eu.cleargallery.app.GridModel
 import eu.cleargallery.app.R
 import eu.cleargallery.app.Source
 import eu.cleargallery.app.Tab
+import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.ui.theme.LocalClearColors
@@ -110,6 +111,7 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
     val tab by model.tab.collectAsStateWithLifecycle()
     val folder by model.folder.collectAsStateWithLifecycle()
     val openFolder = folder.takeIf { tab == Tab.FOLDERS }
+    val hidden by model.hidden.collectAsStateWithLifecycle()
 
     BackHandler(enabled = openFolder != null || tab != Tab.TIMELINE) {
         if (openFolder != null) model.closeFolder() else model.selectTab(Tab.TIMELINE)
@@ -134,6 +136,11 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
                 TopBar(
                     title,
                     onBack = if (openFolder == null) null else model::closeFolder,
+                    // Unknown, and so not offered, until the setting is read.
+                    folderHidden = openFolder?.let { open ->
+                        hidden?.contains(FolderKey(open.volume, open.relativePath))
+                    },
+                    onFolderHidden = { on -> openFolder?.let { model.setHidden(it, on) } },
                     onTrash = model::openTrash,
                     onMediaAccess = {
                         scope.launch {
@@ -178,7 +185,8 @@ private fun openFolderTitle(model: GalleryViewModel, folder: Source.InFolder): S
 @Composable
 private fun TimelineGrid(model: GalleryViewModel, columns: Int) {
     val grid by model.timeline.collectAsStateWithLifecycle()
-    Grid(model, grid, columns, model.timelinePosition, R.string.timeline_empty)
+    val empty = if (grid?.allHidden == true) R.string.timeline_all_hidden else R.string.timeline_empty
+    Grid(model, grid, columns, model.timelinePosition, empty)
 }
 
 @Composable
@@ -249,11 +257,12 @@ private fun Folders(model: GalleryViewModel) {
     val list by model.folders.collectAsStateWithLifecycle()
     val folders = list?.folders
     val failed by model.failed.collectAsStateWithLifecycle()
+    val hidden by model.hidden.collectAsStateWithLifecycle()
     when {
         failed && (folders == null || folders.isEmpty() && list?.complete == false) -> Failed(model::readAgain)
         folders == null || folders.isEmpty() && list?.complete == false -> Loading()
         folders.isEmpty() -> Empty(R.string.folders_empty)
-        else -> FoldersScreen(folders, model.foldersState, list?.cardNames.orEmpty()) {
+        else -> FoldersScreen(folders, model.foldersState, list?.cardNames.orEmpty(), hidden.orEmpty()) {
             model.openFolder(Source.InFolder(it.volume, it.relativePath))
         }
     }
@@ -308,7 +317,15 @@ internal fun Empty(text: Int) {
 }
 
 @Composable
-private fun TopBar(title: String, onBack: (() -> Unit)?, onTrash: () -> Unit, onMediaAccess: () -> Unit) {
+private fun TopBar(
+    title: String,
+    onBack: (() -> Unit)?,
+    /** Whether the open folder is hidden, null if there is none. */
+    folderHidden: Boolean?,
+    onFolderHidden: (Boolean) -> Unit,
+    onTrash: () -> Unit,
+    onMediaAccess: () -> Unit,
+) {
     var menu by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
     var licenses by rememberSaveable { mutableStateOf(false) }
@@ -320,6 +337,16 @@ private fun TopBar(title: String, onBack: (() -> Unit)?, onTrash: () -> Unit, on
         Box {
             IconButton(onClick = { menu = true }) { BarIcon(R.drawable.ic_more, R.string.menu) }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                if (folderHidden != null) {
+                    val label = if (folderHidden) R.string.show_in_timeline else R.string.hide_from_timeline
+                    DropdownMenuItem(
+                        text = { Text(stringResource(label)) },
+                        onClick = {
+                            menu = false
+                            onFolderHidden(!folderHidden)
+                        },
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.trash)) },
                     onClick = {

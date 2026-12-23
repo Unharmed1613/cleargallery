@@ -3,6 +3,7 @@ package eu.cleargallery.app.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -182,5 +183,34 @@ class AlbumsTest {
         assertEquals("Strand.jpg", newName(first, "  Strand "))
         assertEquals("a.b.jpg", newName(first, "a.b"))
         assertEquals("Strand", newName(item(3, 1_000, name = "IMG_3"), "Strand"))
+    }
+
+    @Test fun aHiddenFolderTakesNeitherItsSubfoldersNorItsNamesakeOnAnotherVolume() {
+        val inA = item(1, 1_000, relativePath = "Pictures/A/")
+        val below = item(2, 1_000, relativePath = "Pictures/A/B/")
+        val onCardInA = item(3, 1_000, volume = CARD, relativePath = "Pictures/A/")
+
+        assertEquals(
+            listOf(below, onCardInA),
+            withoutHidden(listOf(inA, below, onCardInA), setOf(FolderKey(PRIMARY, "Pictures/A/"))),
+        )
+    }
+
+    @Test fun nothingHiddenLeavesTheSameList() {
+        val items = listOf(photo, onCard)
+
+        assertSame(items, withoutHidden(items, emptySet()))
+    }
+
+    @Test fun hidingIsFastInALargeLibrary() {
+        val items = (0 until 50_000).map { item(it.toLong(), 1_000, relativePath = "Pictures/${it % 200}/") }
+        val hidden = (0 until 20).mapTo(HashSet()) { FolderKey(PRIMARY, "Pictures/$it/") }
+
+        val start = System.nanoTime()
+        val shown = withoutHidden(items, hidden)
+        val millis = (System.nanoTime() - start) / 1_000_000
+
+        assertEquals(45_000, shown.size)
+        assertTrue("took $millis ms", millis < 100)
     }
 }
