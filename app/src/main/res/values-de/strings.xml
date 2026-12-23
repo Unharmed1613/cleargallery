@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="access_title">Zugriff auf deine Fotos</string>
+    <string name="access_text">cleargallery braucht Zugriff auf deine Fotos und Videos, um sie zu zeigen. Sie bleiben auf diesem Gerät: Die App hat keinen Internetzugriff.</string>
+    <string name="access_allow">Zugriff erlauben</string>
+</resources>

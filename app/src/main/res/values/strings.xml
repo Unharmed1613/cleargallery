@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">cleargallery</string>
+
+    <string name="access_title">Access to your photos</string>
+    <string name="access_text">cleargallery needs access to your photos and videos to show them. They stay on this device: the app has no internet access.</string>
+    <string name="access_allow">Allow access</string>
+</resources>

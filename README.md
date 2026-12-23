@@ -2,7 +2,7 @@
 
 A plain photo and video gallery for Android. No cloud, no account, no ads, no tracking.
 
-**Status:** planning. There is no app code yet.
+**Status:** in development.
 
 Planned for the first version:
 
