@@ -90,7 +90,7 @@ private val MoveLimit.reason get() = when (this) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
-    val open by model.albumChoice.collectAsStateWithLifecycle()
+    val open by model.albums.choice.collectAsStateWithLifecycle()
     val choice = open ?: return
     val colors = LocalClearColors.current
     val placement = Placement.MOVE
@@ -98,7 +98,7 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
     var naming by rememberSaveable { mutableStateOf(false) }
 
     ModalBottomSheet(
-        onDismissRequest = model::closeAlbums,
+        onDismissRequest = model.albums::close,
         sheetState = rememberBottomSheetState(SheetValue.Hidden, setOf(SheetValue.Hidden, SheetValue.Expanded)),
         containerColor = colors.raised,
     ) {
@@ -127,14 +127,14 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
                 if (!blocked) {
                     item { NewAlbumRow { naming = true } }
                     items(choice.targets, key = { "${it.volume}:${it.relativePath}" }) { folder ->
-                        FolderRow(folder, choice.cardNames[folder.volume]) { model.moveTo(folder.key, access) }
+                        FolderRow(folder, choice.cardNames[folder.volume]) { model.albums.moveTo(folder.key, access) }
                     }
                 }
             }
         }
     }
     if (naming && !blocked) {
-        NewAlbumDialog(onDismiss = { naming = false }) { name -> model.moveToNewAlbum(name, access) }
+        NewAlbumDialog(onDismiss = { naming = false }) { name -> model.albums.moveToNewAlbum(name, access) }
     }
 }
 
