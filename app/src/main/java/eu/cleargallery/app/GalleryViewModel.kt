@@ -25,12 +25,14 @@ import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.daysLeft
+import eu.cleargallery.app.core.deselectMoved
 import eu.cleargallery.app.core.foldersOf
-import eu.cleargallery.app.core.isSameFile
+import eu.cleargallery.app.core.key
 import eu.cleargallery.app.core.itemsWith
 import eu.cleargallery.app.core.namesByVolume
 import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Hints
+import eu.cleargallery.app.data.MediaList
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.data.TrashedItem
 import eu.cleargallery.app.ui.GridPosition
@@ -82,8 +84,11 @@ data class GridModel(
  */
 class FolderList(val folders: List<Folder>, val cardNames: Map<String, String?>, val complete: Boolean)
 
+/** The trash as read, and MediaStore's version it was read under, null if unknown. */
+private class TrashRead(val items: Result<List<TrashedItem>>, val version: String?)
+
 /** The trash as it was read. [grid] is null if it could not be read. */
-class TrashState(val grid: GridModel?, val daysLeft: Map<Long, Int>)
+class TrashState(val grid: GridModel?, val daysLeft: Map<Long, Int>, val version: String? = null)
 
 /** What decides which day a date belongs to and what that day is called. */
 data class Calendar(val today: LocalDate, val zone: ZoneId)
@@ -302,10 +307,8 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
      * What returns the items with these numbers as they are at this moment, newest first. For each
      * action anew: an item held from before a rename no longer finds its mark.
      */
-    private fun picker(ids: Set<Long>): suspend () -> List<MediaItem> {
-        val list = media.items.value
-        return { withContext(Dispatchers.Default) { itemsWith(list?.items.orEmpty(), ids) } }
-    }
+    private fun picker(ids: Set<Long>, list: MediaList? = media.items.value): suspend () -> List<MediaItem> =
+        { withContext(Dispatchers.Default) { itemsWith(list?.items.orEmpty(), ids) } }
 
     /** The selection, unless the numbers have changed their meaning since it was made. */
     private fun selectionNow(): Set<Long> {
@@ -313,11 +316,11 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         return selection
     }
 
-    /** What returns [shown] as it is now, nothing if its number stands for another file. */
-    private fun picker(shown: MediaItem): suspend () -> List<MediaItem> {
-        trasher.onLibrary(media.items.value?.version)
-        val pick = picker(setOf(shown.id))
-        return { pick().filter { it.isSameFile(shown) } }
+    /** What returns [shown] as it is now. */
+    private fun picker(shown: MediaItem, list: MediaList? = media.items.value): suspend () -> List<MediaItem> {
+        trasher.onLibrary(list?.version)
+        val pick = picker(setOf(shown.id), list)
+        return { pick().filter { it.key == shown.key } }
     }
 
     fun withSelection(use: (List<MediaItem>) -> Unit) {
@@ -371,24 +374,32 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     /** The open offer of the media management access, see [TrashHolder.offer]. */
     val mediaOffer get() = trasher.offer
 
-    fun deleteSelection(access: TrashAccess) = trasher.delete(picker(selectionNow()), access)
+    fun deleteSelection(access: TrashAccess) {
+        val list = media.items.value
+        val had = selection
+        val ids = selectionNow()
+        // A selection that a new version has just taken away counts as read under no version.
+        trasher.delete(picker(ids, list), list?.version.takeIf { ids === had }, access)
+    }
 
-    fun delete(shown: MediaItem, access: TrashAccess) = trasher.delete(picker(shown), access)
+    fun delete(shown: MediaItem, access: TrashAccess) {
+        val list = media.items.value
+        trasher.delete(picker(shown, list), list?.version, access)
+    }
 
     /** Brings the selected items of the trash back. */
     fun restoreSelection(access: TrashAccess) {
-        val items = trash.value?.grid?.timeline?.items.orEmpty()
+        val read = trash.value
+        val items = read?.grid?.timeline?.items.orEmpty()
+        val had = selection
         val ids = selectionNow()
-        trasher.restore({ withContext(Dispatchers.Default) { itemsWith(items, ids) } }, access)
+        val pick = suspend { withContext(Dispatchers.Default) { itemsWith(items, ids) } }
+        // Counted before a new version can take the selection away, so that the tap gets an answer.
+        trasher.restore(pick, had.size, read?.version, access)
     }
 
     /** Takes what has been moved out of the selection. The rest stays selected, also after an undo. */
-    private suspend fun deselect(items: List<MediaItem>) {
-        val before = selection
-        if (before.isEmpty() || items.isEmpty()) return
-        val rest = withContext(Dispatchers.Default) { before - items.mapTo(HashSet()) { it.id } }
-        if (selection === before) select(rest)
-    }
+    private suspend fun deselect(items: List<MediaItem>) = deselectMoved(items, { selection }, ::select)
 
     /** Shows [message] and returns whether the user asked to undo. */
     private suspend fun say(message: TrashMessage): Boolean {
@@ -399,6 +410,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             text(R.plurals.trashed, if (message.restoring) 0 else message.done),
             text(if (message.restoring) R.plurals.not_restored else R.plurals.not_trashed, message.failed),
             text(R.plurals.unchecked, message.unchecked),
+            if (message.stale) resources.getString(R.string.library_changed) else null,
         )
         val answer = snackbar.showSnackbar(
             parts.joinToString("\n"),
@@ -414,18 +426,19 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         private set
 
     // Null while it is being read.
-    private val trashed = MutableStateFlow<Result<List<TrashedItem>>?>(null)
+    private val trashed = MutableStateFlow<TrashRead?>(null)
     private var reading: Job? = null
 
     val trash: StateFlow<TrashState?> =
         combine(trashed, columns, _calendar.map { it.zone }.distinctUntilChanged()) { read, columns, zone ->
             if (read == null || columns == 0) return@combine null
-            val list = read.getOrNull() ?: return@combine TrashState(null, emptyMap())
+            val list = read.items.getOrNull() ?: return@combine TrashState(null, emptyMap())
             val now = System.currentTimeMillis() / 1000
             val timeline = buildTimeline(list.map { it.item }, columns, zone)
             TrashState(
                 GridModel(Source.Trashed, timeline, columns, zone, complete = true),
                 list.associate { it.item.id to daysLeft(it.expiresAtS, now) },
+                read.version,
             )
         }
             .flowOn(Dispatchers.Default)
@@ -451,7 +464,8 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     fun loadTrash() {
         reading?.cancel()
         reading = viewModelScope.launch {
-            trashed.value = try {
+            val before = media.version()
+            val items = try {
                 Result.success(media.loadTrash())
             } catch (e: CancellationException) {
                 throw e
@@ -459,6 +473,8 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
                 Log.w("GalleryViewModel", "Reading the trash failed", e)
                 Result.failure(e)
             }
+            // Only what held for the whole read counts for the list.
+            trashed.value = TrashRead(items, before.takeIf { it == media.version() })
         }
     }
 

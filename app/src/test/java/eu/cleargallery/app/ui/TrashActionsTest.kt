@@ -1,8 +1,9 @@
 package eu.cleargallery.app.ui
 
+import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
-import eu.cleargallery.app.core.StoredFile
 import eu.cleargallery.app.core.item
+import eu.cleargallery.app.core.key
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,9 +12,7 @@ class TrashActionsTest {
     /** The library as MediaStore would have it: which files exist and which of them are in the trash. */
     private class Library(count: Int) {
         val trashed = HashMap<Long, Boolean>().apply { for (id in 1L..count) put(id, false) }
-        val files = HashMap<Long, StoredFile>().apply {
-            for (id in 1L..count) item(id, id).let { put(id, StoredFile(id, it.volume, it.relativePath, it.name, it.size)) }
-        }
+        val files = HashMap<Long, MediaItem>().apply { for (id in 1L..count) put(id, item(id, id)) }
         val asked = mutableListOf<List<Long>>()
 
         /** What the user answers to the request with this number, from 0. */
@@ -25,6 +24,9 @@ class TrashActionsTest {
         /** How many of the checks after an agreed request fail. */
         var brokenChecks = 0
         var holds = true
+
+        /** Numbers that MediaStore shows nowhere once moved, as it may with the selected photos only. */
+        var hidden = emptySet<Long>()
         private var agreed = false
 
         suspend fun move(items: List<MediaItem>, to: Boolean, size: Int = 3) = moveInBatches(
@@ -38,13 +40,14 @@ class TrashActionsTest {
                     brokenChecks--
                     throw IllegalStateException()
                 }
-                batch.mapNotNull { item -> files[item.id].takeIf { trashed[item.id] == state } }
+                batch.mapNotNull { item -> files[item.id]?.takeIf { trashed[item.id] == state }?.key }.toSet()
             },
             ask = { batch ->
                 asked += batch.map { it.id }
                 answer(asked.lastIndex).also { yes ->
                     agreed = yes
                     if (yes) batch.filter { it.id !in stuck }.forEach { trashed[it.id] = to }
+                    if (yes) batch.filter { it.id in hidden }.forEach { trashed.remove(it.id) }
                 }
             },
         )
@@ -116,12 +119,32 @@ class TrashActionsTest {
         assertEquals(3, result.failed)
     }
 
-    @Test fun aNumberThatIsNowAnotherFileIsNotAskedFor() = runTest {
+    @Test fun anEditedItemIsDeleted() = runTest {
+        val library = Library(1)
+        library.files[1] = library.files.getValue(1).copy(size = 999, modifiedAt = 999)
+        assertEquals(listOf<Long>(1), library.move(items(1), true).ids())
+    }
+
+    @Test fun aRenamedItemIsRestored() = runTest {
+        val library = Library(1).apply { trashed[1] = true }
+        library.files[1] = library.files.getValue(1).copy(name = "new.jpg", relativePath = "Pictures/")
+        assertEquals(listOf<Long>(1), library.move(items(1), false).ids())
+    }
+
+    @Test fun aNumberOfAnotherVolumeOrKindIsNotAskedFor() = runTest {
         val library = Library(3)
-        library.files[2] = library.files.getValue(2).copy(name = "another.jpg")
-        val result = library.move(items(1, 2, 3), true)
-        assertEquals(listOf(listOf(1L, 3L)), library.asked)
-        assertEquals(listOf<Long>(1, 3), result.ids())
+        library.files[1] = library.files.getValue(1).copy(volume = "1234-5678")
+        library.files[2] = library.files.getValue(2).copy(kind = Kind.VIDEO)
+        library.move(items(1, 2, 3), true)
+        assertEquals(listOf(listOf(3L)), library.asked)
+    }
+
+    @Test fun whatIsNeitherInNorOutAfterwardsIsUnchecked() = runTest {
+        val library = Library(6).apply { hidden = setOf(2, 5); stuck = setOf(3) }
+        val result = library.move(items(1, 2, 3, 4, 5, 6), true)
+        assertEquals(listOf<Long>(1, 4, 6), result.ids())
+        assertEquals(2, result.unchecked)
+        assertEquals(1, result.failed)
     }
 
     @Test fun aCheckThatFailsOnceIsRepeated() = runTest {
@@ -144,7 +167,8 @@ class TrashActionsTest {
         val library = Library(3).apply { holds = false }
         val result = library.move(items(1, 2, 3), true)
         assertEquals(emptyList<List<Long>>(), library.asked)
-        assertEquals(3, result.failed)
+        assertEquals(true, result.stale)
+        assertEquals(0, result.failed)
     }
 
     @Test fun numbersThatChangeWhileAndroidAsksProveNothing() = runTest {

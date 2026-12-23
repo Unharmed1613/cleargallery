@@ -173,15 +173,15 @@ class MediaRepository(
         }
     }
 
-    private fun readState() = ReadState(
-        version = try {
-            MediaStore.getVersion(context)
-        } catch (e: Exception) {
-            Log.w(TAG, "Reading the library version failed", e)
-            null
-        },
-        full = fullAccess(),
-    )
+    /** MediaStore's version at this moment, null if it cannot be read. */
+    fun version(): String? = try {
+        MediaStore.getVersion(context)
+    } catch (e: Exception) {
+        Log.w(TAG, "Reading the library version failed", e)
+        null
+    }
+
+    private fun readState() = ReadState(version(), fullAccess())
 
     private fun readStamp(granted: Any?): LibraryStamp? = try {
         LibraryStamp(

@@ -1,5 +1,9 @@
 package eu.cleargallery.app.core
 
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 /**
  * The page to show once the pictures [old] have become [new], with [current] on screen: the page of
  * [current], or of the next picture that stayed if it is gone, or of the previous one if none follows.
@@ -89,3 +93,22 @@ class SwipeSelection(private val anchor: MediaItem, private var base: Set<Long>)
 /** The items of [items] with these numbers, newest first. Walks them all, so not for the main thread. */
 fun itemsWith(items: List<MediaItem>, ids: Set<Long>): List<MediaItem> =
     items.filter { it.id in ids }.sortedWith(timelineOrder)
+
+/**
+ * Takes the [moved] items out of the selection and leaves the rest selected. Works it out on
+ * [context], anew if the selection has changed meanwhile.
+ */
+suspend fun deselectMoved(
+    moved: List<MediaItem>,
+    selection: () -> Set<Long>,
+    select: (Set<Long>) -> Unit,
+    context: CoroutineContext = Dispatchers.Default,
+) {
+    if (moved.isEmpty()) return
+    while (true) {
+        val before = selection()
+        if (before.isEmpty()) return
+        val rest = withContext(context) { before - moved.mapTo(HashSet()) { it.id } }
+        if (selection() === before) return select(rest)
+    }
+}

@@ -20,6 +20,11 @@ data class MediaItem(
     val durationMs: Long,
 )
 
+/** What tells an item from all others for as long as MediaStore keeps its version. */
+data class ItemKey(val id: Long, val volume: String, val kind: Kind)
+
+val MediaItem.key: ItemKey get() = ItemKey(id, volume, kind)
+
 /** The date an item is shown at: when it was taken, or when the file last changed if that is unknown. */
 fun effectiveDate(dateTakenMs: Long?, dateModifiedS: Long): Long =
     dateTakenMs?.takeIf { it > 0 } ?: (dateModifiedS * 1000)

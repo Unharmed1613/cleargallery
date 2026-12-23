@@ -16,11 +16,15 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrashHolderTest {
     private val two = listOf(item(1, 1000), item(2, 2000))
+    private val stale = TrashMessage(restoring = false, done = 0, failed = 0, unchecked = 0, undo = false, stale = true)
 
     private class Access : TrashAccess {
         val asked = mutableListOf<Pair<List<Long>, Boolean>>()
         var manages = false
         var opened = 0
+
+        /** What MediaStore says when asked at this moment. */
+        var version: String? = "a"
         var result: (List<MediaItem>) -> TrashResult = { TrashResult(it, declined = false) }
 
         /** Set to keep a request waiting. */
@@ -33,6 +37,8 @@ class TrashHolderTest {
             heldAfterwards = holds()
             return result(items)
         }
+
+        override suspend fun libraryVersion() = version
 
         override fun managesMedia() = manages
 
@@ -65,7 +71,8 @@ class TrashHolderTest {
             changed = { changed++ },
         )
 
-        fun delete(items: List<MediaItem>, access: Access) = holder.delete({ items }, access)
+        /** A tap on Delete with items that were read under version "a". */
+        fun delete(items: List<MediaItem>, access: Access) = holder.delete({ items }, "a", access)
 
         fun answer(allow: Boolean?) = checkNotNull(holder.offer.value) { "No offer" }.complete(allow)
     }
@@ -192,6 +199,7 @@ class TrashHolderTest {
         screen.holder.onLibrary("a")
         screen.delete(two, access)
         screen.holder.onLibrary("b")
+        access.version = "b"
         access.waiting!!.complete(Unit)
         assertEquals(false, access.heldAfterwards)
         // What was confirmed before cannot be undone by number any more.
@@ -203,8 +211,75 @@ class TrashHolderTest {
         val access = Access()
         screen.holder.onLibrary("a")
         screen.delete(two, access)
+        access.version = "b"
         screen.holder.onLibrary("b")
         assertNull(screen.holder.offer.value)
         assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(stale, screen.said.single())
+    }
+
+    @Test fun aVersionThatDiffersLiveAsksForNothingAndSaysSo() = test {
+        for (live in listOf("b", null)) {
+            val screen = Screen(this)
+            val access = Access().apply { version = live }
+            screen.delete(two, access)
+            assertNull(screen.holder.offer.value)
+            assertEquals(emptyList<Any>(), access.asked)
+            assertEquals(stale, screen.said.single())
+            assertEquals(1, screen.changed)
+        }
+    }
+
+    @Test fun aSelectionLostToANewVersionIsNotSilent() = test {
+        val screen = Screen(this)
+        screen.holder.delete({ emptyList() }, null, Access())
+        assertEquals(stale, screen.said.single())
+    }
+
+    @Test fun itemsOfAnUnknownVersionAreNotAskedFor() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access()
+        screen.holder.delete({ two }, null, access)
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(stale, screen.said.single())
+    }
+
+    @Test fun aChangeFoundBeforeTheRequestIsSaid() = test {
+        val screen = Screen(this).apply { offered = true }
+        screen.delete(two, Access().apply { result = { TrashResult(emptyList(), declined = false, stale = true) } })
+        assertEquals(stale, screen.said.single())
+        assertEquals(1, screen.changed)
+    }
+
+    @Test fun whenAllHasVanishedTheLibraryIsReadAgain() = test {
+        for (items in listOf(emptyList(), two)) {
+            val screen = Screen(this).apply { offered = true }
+            screen.delete(items, Access().apply { result = { TrashResult(emptyList(), declined = false) } })
+            assertEquals(1, screen.changed)
+            assertEquals(emptyList<TrashMessage>(), screen.said)
+        }
+    }
+
+    @Test fun aRestoreThatBringsNothingBackSaysSo() = test {
+        for (items in listOf(emptyList(), two)) {
+            val screen = Screen(this)
+            val access = Access().apply { result = { TrashResult(emptyList(), declined = false) } }
+            screen.holder.restore({ items }, 2, "a", access)
+            assertEquals(TrashMessage(restoring = true, done = 0, failed = 2, unchecked = 0, undo = false), screen.said.single())
+            assertEquals(1, screen.changed)
+        }
+    }
+
+    @Test fun anUndoAfterAChangeSaysThatNothingCameBack() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access()
+        screen.delete(two, access)
+        access.version = "b"
+        access.result = { TrashResult(emptyList(), declined = false, stale = true) }
+        screen.taps.single().complete(true)
+        assertEquals(
+            TrashMessage(restoring = true, done = 0, failed = 2, unchecked = 0, undo = false, stale = true),
+            screen.said.last(),
+        )
     }
 }

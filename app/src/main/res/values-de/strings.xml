@@ -92,4 +92,5 @@
         <item quantity="one">%d Element ließ sich nicht prüfen. Sieh unter „Gelöscht“ nach.</item>
         <item quantity="other">%d Elemente ließen sich nicht prüfen. Sieh unter „Gelöscht“ nach.</item>
     </plurals>
+    <string name="library_changed">Die Mediathek hat sich geändert. Versuch es noch einmal.</string>
 </resources>

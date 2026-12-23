@@ -94,4 +94,5 @@
         <item quantity="one">%d item could not be checked. Look in Trash.</item>
         <item quantity="other">%d items could not be checked. Look in Trash.</item>
     </plurals>
+    <string name="library_changed">The library has changed. Try again.</string>
 </resources>
