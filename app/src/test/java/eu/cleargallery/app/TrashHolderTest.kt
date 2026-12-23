@@ -350,4 +350,14 @@ class TrashHolderTest {
         assertEquals(listOf(stale, stale, stale), screen.said)
         assertEquals(3, screen.changed)
     }
+
+    @Test fun anUndoWaitsForARunningRestoreInsteadOfBeingLost() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access()
+        screen.delete(two, access)
+        access.waiting = CompletableDeferred()
+        screen.holder.restore({ listOf(item(3, 3000)) }, 1, "a", access)
+        screen.taps.single().complete(true)
+        assertEquals(listOf(listOf(3L) to false, listOf(1L, 2L) to false), access.asked.drop(1))
+    }
 }

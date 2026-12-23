@@ -99,17 +99,19 @@ class TrashHolder(
     }
 
     /**
-     * Brings back from the trash what [pick] returns for the moment of the tap. [count] is how many
-     * the user asked for.
+     * The Restore button: brings back from the trash what [pick] returns for the moment of the tap.
+     * [count] is how many the user asked for. A second tap while the first is running is ignored.
      */
     fun restore(pick: suspend () -> List<MediaItem>, count: Int, version: String?, access: TrashAccess) {
         if (restoring?.isActive == true) return
-        restoring = scope.launch {
-            val items = pick()
-            val result =
-                if (holds(version, access)) access.setTrashed(items, false) { holds(version, access) } else STALE
-            after(result, restoring = true, count, version, access)
-        }
+        restoring = scope.launch { bringBack(pick(), count, version, access) }
+    }
+
+    /** Also what Undo does, which is never dropped: [access] takes one request after the other. */
+    private suspend fun bringBack(items: List<MediaItem>, count: Int, version: String?, access: TrashAccess) {
+        val result =
+            if (holds(version, access)) access.setTrashed(items, false) { holds(version, access) } else STALE
+        after(result, restoring = true, count, version, access)
     }
 
     /**
@@ -174,6 +176,6 @@ class TrashHolder(
         if (told == 0 && failed == 0 && result.unchecked == 0 && !result.stale) return
         val undo = !restoring && done.isNotEmpty() && holds(version, access)
         val next = TrashMessage(restoring, done.size, failed, result.unchecked, undo, result.stale)
-        tell(next) { restore({ done }, done.size, version, access) }
+        tell(next) { scope.launch { bringBack(done, done.size, version, access) } }
     }
 }

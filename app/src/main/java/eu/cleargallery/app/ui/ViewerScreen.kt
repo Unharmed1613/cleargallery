@@ -42,6 +42,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -90,12 +91,16 @@ private val BAR_HEIGHT = 64.dp
  */
 @Stable
 class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
-    var items by mutableStateOf(items)
+    // By reference: an equal list from a newer read has to be taken over as well, or [adopt] never ends.
+    var items by mutableStateOf(items, referentialEqualityPolicy())
         private set
 
     /** The library version [items] were read under. It changes only together with them. */
     var version = version
         private set
+
+    // A read during a change of the version has none, which must not make the one before forgotten.
+    private var lastKnown = version
     val pager = PagerState(currentPage = page) { this.items.size }
 
     val current: MediaItem? get() = items.getOrNull(pager.currentPage)
@@ -107,7 +112,7 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
      */
     suspend fun adopt(new: List<MediaItem>, complete: Boolean, newVersion: String?): Boolean {
         while (new !== items) {
-            if (version != null && newVersion != null && version != newVersion) return false
+            if (lastKnown != null && newVersion != null && lastKnown != newVersion) return false
             // A page must not move under the finger.
             snapshotFlow { pager.isScrollInProgress }.first { !it }
             val old = items
@@ -123,6 +128,7 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
             // Both at once, so that no other picture shows in between.
             items = new
             version = newVersion
+            if (newVersion != null) lastKnown = newVersion
             pager.requestScrollToPage(page)
         }
         return true
