@@ -230,11 +230,11 @@ private fun Grid(
         }
         // Just turned, the timeline is still cut for the old width. Laid out, it could end up
         // shorter than the place the list is at, and that place would be lost. In another size of the
-        // tiles, the old grid stays until the new one is there.
-        grid.cut.widthDp != width -> Unit
+        // tiles, or in a width with as many columns, the old grid stays until the new one is there.
+        !grid.cut.fits(width, model.perRowNow()) -> Unit
         else -> {
             LaunchedEffect(grid.version) { model.keepSelection(grid.version) }
-            Snapshot.withoutReadObservation { position.follow(grid) }
+            Snapshot.withoutReadObservation { position.follow(grid, width) }
             // The app counts as started once the first rows are laid out, with pictures or placeholders.
             ReportDrawnWhen { position.list.layoutInfo.totalItemsCount > 0 }
             model.reveal?.let { item ->

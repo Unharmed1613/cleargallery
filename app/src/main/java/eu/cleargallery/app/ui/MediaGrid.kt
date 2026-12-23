@@ -125,11 +125,19 @@ data class TileBadge(val short: String, val spoken: String)
 internal fun showsDuration(durationMs: Long, ownBadge: Boolean, selecting: Boolean): Boolean =
     durationMs > 0 && !(ownBadge && selecting)
 
+/** The width of a heart with its margins, and of a video badge without its duration. See [Badge]. */
+private val HEART = 24.dp
+private val VIDEO = 26.dp
+
+/** The width of a duration under an hour in the letters of a badge, at normal font size: "12:34", rounded up. */
+private val DURATION = 31.dp
+
 /**
- * Whether a tile is too narrow for a heart and a duration side by side. The measure is the width that has
- * room for both in letters of normal size. Everything on such a tile is kept small enough for 48 dp.
+ * Whether a tile is too narrow for a heart and a duration side by side in letters of the usual size.
+ * Everything on such a tile is kept small enough for 48 dp.
  */
-internal fun isNarrow(tileDp: Float, fontScale: Float): Boolean = tileDp < 88 * maxOf(1f, fontScale)
+internal fun isNarrow(tileDp: Float, fontScale: Float): Boolean =
+    tileDp < HEART.value + VIDEO.value + DURATION.value * fontScale
 
 /** The wording of a date as it is usual in [locale], with the fields of [skeleton]. */
 internal fun dateFormat(locale: Locale, skeleton: String): DateTimeFormatter =
@@ -378,7 +386,13 @@ private fun Tile(
         }
         if (item.kind == Kind.VIDEO) {
             // A badge of its own takes the whole lower edge of a small tile.
-            Badge(narrow, Modifier.align(if (badge == null) Alignment.BottomEnd else Alignment.TopEnd)) {
+            // A duration of hours gets smaller letters rather than reach under the heart.
+            val besideHeart = favorite && badge == null && !narrow
+            Badge(
+                narrow,
+                Modifier.align(if (badge == null) Alignment.BottomEnd else Alignment.TopEnd)
+                    .padding(start = if (besideHeart) HEART else 0.dp),
+            ) {
                 // Unknown for a broken file.
                 val timed = showsDuration(item.durationMs, ownBadge = badge != null, selecting = selected != null)
                 // On a narrow tile the duration alone has to say that it is a video.
@@ -412,7 +426,10 @@ private fun SelectionMark(selected: Boolean, modifier: Modifier) {
 @Composable
 private fun Badge(narrow: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
     Row(
-        modifier.padding(if (narrow) 2.dp else 4.dp).background(SCRIM, RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+        modifier
+            .padding(if (narrow) 2.dp else 4.dp)
+            .background(SCRIM, RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) { content() }

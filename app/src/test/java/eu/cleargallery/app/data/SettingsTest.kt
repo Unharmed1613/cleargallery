@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -39,22 +40,23 @@ import org.junit.rules.TemporaryFolder
 private val ODD = FolderKey("external_primary", "Pictures/Trip: 1, 2/🌞 Sea/")
 private val ON_CARD = FolderKey("1a2b-3c4d", "Pictures/A/")
 
-/** A store in memory whose reads fail as long as [broken], and whose writes wait for [gate]. */
+/** A store in memory whose reads fail as long as [broken], and whose writes wait for [gate] and fail while [full]. */
 private class FakeStore : DataStore<Preferences> {
     val state = MutableStateFlow(emptyPreferences())
     var broken = false
+    var full = false
     var reads = 0
     val writes = mutableListOf<Preferences>()
     var gate = CompletableDeferred(Unit)
 
     override val data: Flow<Preferences> = flow {
         reads++
-        if (broken) throw IOException("broken")
-        emitAll(state)
+        emitAll(state.onEach { if (broken) throw IOException("broken") })
     }
 
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
         gate.await()
+        if (full) throw IOException("full")
         return transform(state.value).also {
             writes += it
             state.value = it
@@ -178,6 +180,62 @@ class SettingsTest {
         assertEquals(listOf(emptySet(), setOf(ODD)), hidden)
         assertEquals(listOf(4, 5), perRow)
         assertEquals(1, failures.size)
+    }
+
+    @Test fun aGoodReadEndsTheGrowingPauses() = runTest {
+        val store = FakeStore()
+        settings(store).setPerRow(5)
+        store.broken = true
+        val perRow = mutableListOf<Int>()
+        backgroundScope.launch { settings(store).perRow.toList(perRow) }
+        // Tries after 0, 1, 3 and 6 seconds, the next one after 10.
+        advanceTimeBy(6_001)
+        assertEquals(4, store.reads)
+        store.broken = false
+        advanceTimeBy(4_000)
+        assertEquals(5, store.reads)
+
+        // The next write makes the running read fail.
+        store.broken = true
+        settings(store).setPerRow(6)
+        runCurrent()
+        store.broken = false
+        advanceTimeBy(1_001)
+
+        assertEquals(6, store.reads)
+        // What was known holds until then, so no four in between.
+        assertEquals(listOf(4, 5, 6), perRow)
+    }
+
+    @Test fun aFailedWriteOfTheSizeIsMadeUpFor() = runTest {
+        val store = FakeStore().apply { full = true }
+        val size = ChosenPerRow(settings(store), backgroundScope)
+        size.choose(6)
+        advanceTimeBy(500)
+        assertEquals(6, size.value.value)
+        assertEquals(1, failures.size)
+
+        store.full = false
+        advanceTimeBy(501)
+
+        assertEquals(6, settings(store).perRow.first())
+        // Once is enough.
+        advanceTimeBy(60_000)
+        assertEquals(1, store.writes.size)
+    }
+
+    @Test fun aNewerSizeIsNotHeldUpByAFailedWrite() = runTest {
+        val store = FakeStore().apply { full = true }
+        val size = ChosenPerRow(settings(store), backgroundScope)
+        size.choose(6)
+        runCurrent()
+        store.full = false
+        size.choose(3)
+        runCurrent()
+
+        assertEquals(3, settings(store).perRow.first())
+        advanceTimeBy(60_000)
+        assertEquals(1, store.writes.size)
     }
 
     @Test fun bothSettingsComeFromOneRead() = runTest {

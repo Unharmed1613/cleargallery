@@ -130,9 +130,9 @@ fun TrashScreen(model: GalleryViewModel, requests: TrashRequests) {
                             LaunchedEffect(Unit) { model.clearSelection() }
                             Empty(R.string.trash_empty)
                         }
-                        // Just turned. In another size, the old grid stays until the new one is there.
-                        read.grid.cut.widthDp != width -> Unit
-                        else -> TrashGrid(model, read.grid, read.daysLeft) { previewId = it.id }
+                        // Just turned. Else the old grid stays until the new one is there.
+                        !read.grid.cut.fits(width, model.perRowNow()) -> Unit
+                        else -> TrashGrid(model, read.grid, width, read.daysLeft) { previewId = it.id }
                     }
                 }
             }
@@ -141,10 +141,16 @@ fun TrashScreen(model: GalleryViewModel, requests: TrashRequests) {
 }
 
 @Composable
-private fun TrashGrid(model: GalleryViewModel, grid: GridModel, daysLeft: Map<Long, Int>, onOpen: (MediaItem) -> Unit) {
+private fun TrashGrid(
+    model: GalleryViewModel,
+    grid: GridModel,
+    width: Float,
+    daysLeft: Map<Long, Int>,
+    onOpen: (MediaItem) -> Unit,
+) {
     val position = model.trashPosition
     LaunchedEffect(grid.version) { model.keepSelection(grid.version) }
-    Snapshot.withoutReadObservation { position.follow(grid) }
+    Snapshot.withoutReadObservation { position.follow(grid, width) }
     val calendar by model.calendar.collectAsStateWithLifecycle()
     val resources = LocalResources.current
     MediaGrid(

@@ -15,9 +15,13 @@ import eu.cleargallery.app.core.timelineOrder
 class GridPosition {
     val list = LazyListState()
     private var shown: GridModel? = null
+    private var shownWidth = 0f
 
-    /** The anchor of the last move and where it led, so that turning back and forth does not drift. */
-    private var moved: Pair<Anchor?, Place>? = null
+    /** The [anchor] of the last move, taken in a grid of [widthDp], and where it led [to]. */
+    private class Move(val anchor: Anchor?, val widthDp: Float, val to: Place)
+
+    /** Kept so that turning back and forth, or many small changes of the width, do not drift. */
+    private var moved: Move? = null
 
     /**
      * Scrolls to the tile of [item] unless it is in view, to the middle of the list. If the item is
@@ -39,20 +43,25 @@ class GridPosition {
         list.scrollToItem(row, -(layout.viewportSize.height - height).coerceAtLeast(0) / 2)
     }
 
-    /** Call before [model] is laid out. Reads of the list state must not be observed. */
-    fun follow(model: GridModel) {
+    /** Call before [model] is laid out in a grid of [widthDp]. Reads of the list state must not be observed. */
+    fun follow(model: GridModel, widthDp: Float = model.cut.widthDp) {
         val old = shown
-        if (old === model) return
+        val oldWidth = shownWidth
+        if (old === model && oldWidth == widthDp) return
         shown = model
+        shownWidth = widthDp
         if (old == null) return
 
         val at = Place(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
-        val kept = moved?.takeIf { stillWhereMoved(at, it.second, atEnd = !list.canScrollForward) }
-        val anchor = if (kept != null) kept.first else anchorAt(old.timeline, at.row, at.offset)
+        val kept = moved?.takeIf { stillWhereMoved(at, it.to, atEnd = !list.canScrollForward) }
+        var anchor = if (kept != null) kept.anchor else anchorAt(old.timeline, at.row, at.offset)
+        val anchorWidth = kept?.widthDp ?: oldWidth
+        // The offset is in pixels of the old rows, which mean nothing in rows of other pictures.
+        if (model.cut.columns != old.cut.columns) anchor = anchor?.copy(offset = 0)
         var place = placeOf(model.timeline, anchor)
-        // The offset is in pixels of the old rows, which had another height.
-        if (model.cut != old.cut) place = place.copy(offset = 0)
+        // Tiles are as high as wide, a heading keeps its height.
+        if (anchor?.onHeader == false) place = place.copy(offset = (place.offset * (widthDp / anchorWidth)).toInt())
         list.requestScrollToItem(place.row, place.offset)
-        moved = anchor to place
+        moved = Move(anchor, anchorWidth, place)
     }
 }

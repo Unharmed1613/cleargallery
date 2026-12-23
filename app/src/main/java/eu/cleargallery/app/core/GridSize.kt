@@ -9,7 +9,14 @@ const val DEFAULT_PER_ROW = 4
 fun columnsFor(widthDp: Float, perRow: Int = DEFAULT_PER_ROW): Int = maxOf(perRow, (widthDp * perRow / 440).toInt())
 
 /** How a timeline is cut. The width tells a turned phone from another size of the tiles. */
-data class Cut(val columns: Int, val widthDp: Float)
+data class Cut(val columns: Int, val widthDp: Float) {
+    /**
+     * Whether a grid of [widthDp] can show it: always in the width it was made for, also while another
+     * size is on its way, and in another width if that has as many columns with [perRow].
+     */
+    fun fits(widthDp: Float, perRow: Int): Boolean =
+        widthDp == this.widthDp || columns == columnsFor(widthDp, perRow)
+}
 
 /** How far two fingers have to be spread or pinched for one step. */
 private const val SPREAD = 1.25f

@@ -247,16 +247,23 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             .flowOn(Dispatchers.Default),
     )
 
-    private fun models(input: Flow<Shown?>): StateFlow<GridModel?> =
-        combine(input.map(::sorted), cut, _calendar.map { it.zone }.distinctUntilChanged()) { shown, cut, zone ->
+    private fun models(input: Flow<Shown?>): StateFlow<GridModel?> {
+        // The last grid and what it was built from. Another width with as many columns needs no new timeline.
+        var last: Pair<Shown, GridModel>? = null
+        return combine(input.map(::sorted), cut, _calendar.map { it.zone }.distinctUntilChanged()) { shown, cut, zone ->
             if (shown == null) return@combine null
-            val timeline = buildTimeline(shown.items, cut.columns, zone)
+            val same = last?.takeIf { (of, grid) ->
+                of === shown && grid.cut.columns == cut.columns && grid.zone == zone
+            }?.second
+            val timeline = same?.timeline ?: buildTimeline(shown.items, cut.columns, zone)
             GridModel(shown.source, timeline, cut, zone, shown.complete, shown.version, shown.allHidden)
+                .also { last = shown to it }
         }
             .filterNotNull()
             // Sorting many items takes too long for the main thread.
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.Lazily, null)
+    }
 
     /** In order already here, so that another size of the tiles only has to cut the rows anew. */
     private fun sorted(shown: Shown?): Shown? = shown?.run {

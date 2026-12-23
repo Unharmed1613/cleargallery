@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -32,6 +33,7 @@ import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** The file of the [Settings]. To be opened once per process. */
 val Context.settingsStore: DataStore<Preferences> by preferencesDataStore(
@@ -47,7 +49,7 @@ private val SIZE = intPreferencesKey("perRow")
 
 private const val TAG = "Settings"
 
-/** The pause after the first failed read. It grows with each further one, up to ten times as long. */
+/** The pause after the first failure in a row. It grows with each further one, up to ten times as long. */
 private const val RETRY_MS = 2_000L
 
 /** What the user has set up. The file is read once in [scope], from the first look at any of it on. */
@@ -59,13 +61,17 @@ class Settings(
 ) {
     private val preferences: Flow<Preferences> = flow {
         var known = false
+        var failed = 0
         emitAll(
-            store.data.onEach { known = true }.retryWhen { cause, attempt ->
+            store.data.onEach {
+                known = true
+                failed = 0
+            }.retryWhen { cause, _ ->
                 if (cause !is IOException) return@retryWhen false
                 onFailure(cause)
                 // The timeline must not wait for the next try. What was read before still holds.
                 if (!known) emit(emptyPreferences())
-                delay(retryMs * minOf(attempt + 1, 10))
+                delay(pauseAfter(++failed))
                 true
             },
         )
@@ -93,20 +99,26 @@ class Settings(
         }
     }
 
-    suspend fun setPerRow(perRow: Int) = edit { it[SIZE] = perRow.coerceIn(PER_ROW) }
+    /** False if it could not be stored. */
+    suspend fun setPerRow(perRow: Int): Boolean = edit { it[SIZE] = perRow.coerceIn(PER_ROW) }
 
-    private suspend fun edit(change: (MutablePreferences) -> Unit) {
+    /** How long to wait before the next try, after [failed] failures in a row. */
+    internal fun pauseAfter(failed: Int): Long = retryMs * minOf(failed, 10)
+
+    private suspend fun edit(change: (MutablePreferences) -> Unit): Boolean =
         try {
             store.edit { change(it) }
+            true
         } catch (e: IOException) {
             onFailure(e)
+            false
         }
-    }
 }
 
 /**
  * How many items are in a row right now: what was chosen last, else what is stored. A choice counts at
- * once and is stored in [scope], one after the other, so that the last one is what stays.
+ * once and is stored in [scope], one after the other, so that the last one is what stays. If that
+ * fails, it is tried again until it works or something else is chosen.
  */
 class ChosenPerRow(settings: Settings, scope: CoroutineScope) {
     private val chosen = MutableStateFlow<Int?>(null)
@@ -116,7 +128,15 @@ class ChosenPerRow(settings: Settings, scope: CoroutineScope) {
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     init {
-        scope.launch { chosen.filterNotNull().collect(settings::setPerRow) }
+        scope.launch {
+            chosen.filterNotNull().collect { perRow ->
+                var failed = 0
+                while (chosen.value == perRow && !settings.setPerRow(perRow)) {
+                    // A newer choice ends the pause and is stored next.
+                    withTimeoutOrNull(settings.pauseAfter(++failed)) { chosen.first { it != perRow } }
+                }
+            }
+        }
     }
 
     fun choose(perRow: Int) {

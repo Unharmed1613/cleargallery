@@ -1,5 +1,6 @@
 package eu.cleargallery.app.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,16 +25,21 @@ class TileTest {
         assertFalse(showsDuration(durationMs = 0, ownBadge = false, selecting = false))
     }
 
+    /** Whether the tiles are narrow with [perRow] in a row on an upright phone, with the gaps of 2 dp taken off. */
+    private fun narrow(widthDp: Int, perRow: Int, fontScale: Float) =
+        isNarrow((widthDp - (perRow - 1) * 2f) / perRow, fontScale)
+
     @Test
-    fun aTileIsNarrowWhereHeartAndDurationNoLongerFitSideBySide() {
-        // Six in a row, also on a narrow phone, and five.
-        assertTrue(isNarrow(tileDp = 51f, fontScale = 1f))
-        assertTrue(isNarrow(tileDp = 66f, fontScale = 1f))
-        assertTrue(isNarrow(tileDp = 80f, fontScale = 1f))
-        // Four in a row look as they always did, except in large letters.
-        assertFalse(isNarrow(tileDp = 88.5f, fontScale = 1f))
-        assertTrue(isNarrow(tileDp = 101f, fontScale = 2f))
-        // Small letters need less room, the heart does not.
-        assertTrue(isNarrow(tileDp = 80f, fontScale = 0.85f))
+    fun fourPerRowLookAsEverAsLongAsHeartAndDurationFitSideBySide() {
+        assertEquals(listOf(false, false, true, true), listOf(1f, 1.15f, 1.3f, 2f).map { narrow(360, 4, it) })
+        assertEquals(listOf(false, false, false, true), listOf(1f, 1.15f, 1.3f, 2f).map { narrow(411, 4, it) })
+        assertTrue(narrow(320, 4, 1f))
+    }
+
+    @Test
+    fun sixPerRowAreNarrowOnEveryPhone() {
+        for (width in listOf(320, 360, 411)) {
+            for (scale in listOf(0.85f, 1f, 2f)) assertTrue("$width, $scale", narrow(width, 6, scale))
+        }
     }
 }

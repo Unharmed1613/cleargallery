@@ -1,6 +1,8 @@
 package eu.cleargallery.app.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GridSizeTest {
@@ -23,6 +25,23 @@ class GridSizeTest {
             val columns = PER_ROW.map { columnsFor(width, it) }
             assertEquals("$width", columns.distinct(), columns)
         }
+    }
+
+    @Test fun aCutFitsAnotherWidthWithTheSameColumns() {
+        val upright = Cut(4, 411f)
+        assertTrue(upright.fits(411f, 4))
+        assertTrue(upright.fits(390f, 4))
+        assertTrue(Cut(8, 915f).fits(880f, 4))
+        assertFalse(Cut(8, 915f).fits(860f, 4))
+    }
+
+    @Test fun aCutDoesNotFitATurnedPhone() {
+        assertFalse(Cut(4, 411f).fits(915f, 4))
+        assertFalse(Cut(8, 915f).fits(411f, 4))
+    }
+
+    @Test fun aCutOfTheSameWidthStaysWhileAnotherSizeIsOnItsWay() {
+        assertTrue(Cut(4, 411f).fits(411f, 6))
     }
 
     @Test fun spreadingShowsFewerAndCountsAnewAfterEachStep() {
