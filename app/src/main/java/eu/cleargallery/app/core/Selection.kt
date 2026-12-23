@@ -22,18 +22,18 @@ fun indexAfterChange(old: List<Long>, new: List<Long>, current: Long): Int? {
 }
 
 /**
- * What the single view shows of its pages [opened], now [shown], once the library has become [library]:
+ * What the single view shows of the pages [belonging] to it, now [shown], once the library has become [library]:
  * all that is still there, whether or not it is still a favorite. While [library] is not [complete], a
  * missing item stays, except if it is known to be [deleted]. Walks the library, so not for the main thread.
  */
 fun pagesStillThere(
-    opened: Set<ItemKey>,
+    belonging: Set<ItemKey>,
     shown: List<MediaItem>,
     library: List<MediaItem>,
     complete: Boolean,
     deleted: Set<ItemKey>,
 ): List<MediaItem> {
-    val there = library.filter { it.key in opened }
+    val there = library.filter { it.key in belonging }
     if (complete) return there.sortedWith(timelineOrder)
     val found = there.mapTo(HashSet()) { it.key }
     return (there + shown.filter { it.key !in found && it.key !in deleted }).sortedWith(timelineOrder)

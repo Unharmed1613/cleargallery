@@ -30,24 +30,6 @@ data class TrashMessage(
     val stale: Boolean = false,
 )
 
-/** Closer together than this, two taps are one double tap: nobody reacts to a new picture that fast. */
-private const val DOUBLE_TAP_MS = 500L
-
-/**
- * Tells the further taps of a double tap from the first one. The picture can have changed in between,
- * so that they would hit the next one.
- */
-class DoubleTap {
-    private var last: Long? = null
-
-    /** Whether a tap at [nowMs] belongs to the one before. */
-    fun isRepeated(nowMs: Long): Boolean {
-        val before = last
-        last = nowMs
-        return before != null && nowMs - before < DOUBLE_TAP_MS
-    }
-}
-
 private val STALE = TrashResult(emptyList(), declined = false, stale = true)
 
 /**

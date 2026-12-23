@@ -70,7 +70,7 @@ class LibraryReaderTest {
     private val failures = mutableListOf<Exception>()
 
     private fun TestScope.reader() =
-        LibraryReader(library, backgroundScope, StandardTestDispatcher(testScheduler)) { failures += it }
+        LibraryReader(library, backgroundScope, StandardTestDispatcher(testScheduler), { currentTime }) { failures += it }
 
     /** A reader that has read everything once. */
     private fun TestScope.readyReader() = reader().also {
@@ -123,8 +123,85 @@ class LibraryReaderTest {
             settled(100)
             if (currentTime == 3_000L) assertEquals(true, reader.items.value?.complete)
         }
-        assertEquals(3, library.finished)
+        // From 0 to 3 and from 6 to 9 seconds, with a rest as long as the read.
+        assertEquals(2, library.finished)
         assertEquals(true, reader.items.value?.complete)
+    }
+
+    /** A reader whose read of [tookMs] has just ended, with another change seen during it. */
+    private fun TestScope.restingReader(tookMs: Long): LibraryReader {
+        library.takesMs = tookMs
+        val reader = reader()
+        reader.refresh()
+        settled(tookMs - 600)
+        library.change(listOf(a, b, c))
+        reader.onChange()
+        settled(600)
+        assertEquals(1, library.finished)
+        assertEquals(listOf(1L, 2L), reader.ids())
+        library.takesMs = 0
+        return reader
+    }
+
+    @Test fun aReadThatFollowsAChangeWaitsAsLongAsTheLastOneTook() = runTest {
+        val reader = restingReader(3_000)
+        settled(1_000)
+        // Further changes make the rest neither shorter nor longer.
+        reader.onChange()
+        settled(1_999)
+        assertEquals(1, library.finished)
+        settled(1)
+        assertEquals(listOf(1L, 2L, 3L), reader.ids())
+        assertEquals(2, library.finished)
+    }
+
+    @Test fun afterAShortReadTheRestIsHalfASecond() = runTest {
+        library.takesMs = 200
+        val reader = reader()
+        reader.onChange()
+        settled(400)
+        reader.refresh()
+        settled(50)
+        library.change(listOf(a, b, c))
+        // The change of the beginning is followed up at 500 ms, during the read, which ends at 600.
+        settled(150)
+        library.takesMs = 0
+        settled(499)
+        assertEquals(1, library.finished)
+        settled(1)
+        assertEquals(listOf(1L, 2L, 3L), reader.ids())
+    }
+
+    @Test fun aRefreshEndsTheRest() = runTest {
+        val reader = restingReader(3_000)
+        settled(1_000)
+        library.change(listOf(b, c))
+        reader.refresh()
+        settled()
+        assertEquals(listOf(2L, 3L), reader.ids())
+        settled(10_000)
+        assertEquals(2, library.finished)
+    }
+
+    @Test fun aRefreshDuringAReadIsFollowedWithoutARest() = runTest {
+        library.takesMs = 3_000
+        val reader = reader()
+        reader.refresh()
+        settled(1_000)
+        library.change(listOf(b))
+        reader.refresh()
+        reader.onChange()
+        settled(5_000)
+        assertEquals(listOf(2L), reader.ids())
+        assertEquals(2, library.finished)
+    }
+
+    @Test fun anotherVersionDoesNotWaitForTheRest() = runTest {
+        val reader = restingReader(3_000)
+        library.version = "v2"
+        reader.onChange()
+        settled(500)
+        assertEquals("v2", reader.items.value?.version)
     }
 
     @Test fun changesDuringAReadLeadToExactlyOneMore() = runTest {

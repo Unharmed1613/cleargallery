@@ -215,11 +215,6 @@ class TrashHolderTest {
         }
     }
 
-    @Test fun onlyTheFirstTapOfADoubleTapCounts() {
-        val taps = DoubleTap()
-        assertEquals(listOf(false, true, true, false), listOf(1_000L, 1_200L, 1_600L, 2_100L).map(taps::isRepeated))
-    }
-
     @Test fun undoRestoresExactlyWhatWasConfirmed() = test {
         val screen = Screen(this).apply { offered = true }
         val access = Access().apply { result = { TrashResult(it.take(1), declined = false, failed = 1) } }

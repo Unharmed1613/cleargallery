@@ -111,9 +111,12 @@ class MediaRepository(
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val reader = LibraryReader(library, scope, Dispatchers.IO.limitedParallelism(1)) {
-        Log.w(TAG, "Reading the library failed", it)
-    }
+    private val reader = LibraryReader(
+        library,
+        scope,
+        Dispatchers.IO.limitedParallelism(1),
+        onFailure = { Log.w(TAG, "Reading the library failed", it) },
+    )
 
     /** Null while nothing has been loaded yet. */
     val items: StateFlow<MediaList?> = reader.items

@@ -525,13 +525,16 @@ private fun AboutDialog(onDismiss: () -> Unit, onMediaAccess: () -> Unit, onLice
     )
 }
 
+/** The paragraphs of [text]. Git may have given the file either kind of line ending. */
+internal fun licenseParagraphs(text: String): List<String> = text.replace("\r\n", "\n").trim().split("\n\n")
+
 /** The libraries in the app with the texts of their licenses, from a file of its own. */
 @Composable
 private fun LicensesDialog(onDismiss: () -> Unit) {
     val resources = LocalResources.current
     val paragraphs by produceState(emptyList<String>()) {
         value = withContext(Dispatchers.IO) {
-            resources.openRawResource(R.raw.licenses).bufferedReader().use { it.readText() }.trim().split("\n\n")
+            licenseParagraphs(resources.openRawResource(R.raw.licenses).bufferedReader().use { it.readText() })
         }
     }
     AlertDialog(

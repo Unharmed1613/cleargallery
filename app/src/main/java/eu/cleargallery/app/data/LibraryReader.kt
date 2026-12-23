@@ -22,6 +22,9 @@ private const val QUIET_MS = 500L
 /** How long a library that is never quiet can put that off. */
 private const val LONGEST_WAIT_MS = 2_000L
 
+/** The shortest pause between two reads that only follow changes of the library. */
+private const val SHORTEST_REST_MS = 500L
+
 /** What [LibraryReader] needs from Android. */
 internal interface Library {
     /** Whether the app may read any photo or video. */
@@ -44,12 +47,16 @@ internal interface Library {
  * changed meanwhile: during steady changes a list would otherwise never be complete. Only another
  * access or library version stops a read, since its result would be worth nothing.
  *
+ * Between two reads that only follow changes there is a rest as long as the read before took, so that a
+ * long copy does not keep the phone reading all the time. [refresh] does not wait for its end.
+ *
  * Everything here runs on [confined], which must do one thing at a time.
  */
 internal class LibraryReader(
     private val library: Library,
     private val scope: CoroutineScope,
     private val confined: CoroutineDispatcher,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val onFailure: (Exception) -> Unit,
 ) {
     private val _items = MutableStateFlow<MediaList?>(null)
@@ -64,6 +71,13 @@ internal class LibraryReader(
 
     private var run: Job? = null
     private var again = false
+
+    /** Whether the read after the running one is to come without a rest. */
+    private var againAtOnce = false
+
+    /** The read that waits for the rest to end. */
+    private var resting: Job? = null
+    private var restUntil: Long? = null
 
     /** What the running or last successful read covers. */
     private var covered: LibraryStamp? = null
@@ -90,12 +104,12 @@ internal class LibraryReader(
         quiet?.cancel()
         longest?.cancel()
         longest = null
-        readIfChanged()
+        readIfChanged(atOnce = false)
     }
 
     /** Reads the library again unless nothing has changed. */
     fun refresh() {
-        scope.launch(confined) { readIfChanged() }
+        scope.launch(confined) { readIfChanged(atOnce = true) }
     }
 
     /**
@@ -113,9 +127,11 @@ internal class LibraryReader(
         }
     }
 
-    private fun readIfChanged() {
+    private fun readIfChanged(atOnce: Boolean) {
         if (!library.mayRead()) {
             stop()
+            resting?.cancel()
+            resting = null
             covered = null
             _failed.value = false
             // The next access begins with the newest items, as the first one did.
@@ -125,13 +141,17 @@ internal class LibraryReader(
         val granted = library.grant()
         val stamp = library.stamp(granted)
         if (stamp != null && isCurrent(stamp, covered)) return
-        if (run != null) {
-            if (granted == lastGrant && !hasNewVersion(stamp, covered)) {
+        if (granted == lastGrant && !hasNewVersion(stamp, covered)) {
+            if (run != null) {
                 again = true
+                againAtOnce = againAtOnce || atOnce
                 return
             }
-            stop()
+            if (!atOnce && rest()) return
         }
+        stop()
+        resting?.cancel()
+        resting = null
         covered = stamp
         // What was read with other rights is not the whole library under the new ones.
         if (granted != lastGrant) _items.update { it?.copy(complete = false) }
@@ -139,20 +159,40 @@ internal class LibraryReader(
         gone.clear()
         _failed.value = false
         run = scope.launch(confined) {
+            val start = clock()
             read()
             // A read that was stopped does not get here.
             run = null
+            val end = clock()
+            restUntil = end + (end - start).coerceAtLeast(SHORTEST_REST_MS)
             if (again) {
+                val atOnce = againAtOnce
                 again = false
-                readIfChanged()
+                againAtOnce = false
+                readIfChanged(atOnce)
             }
         }
+    }
+
+    /** Puts a read off to the end of the rest. False if that is over. */
+    private fun rest(): Boolean {
+        val left = (restUntil ?: return false) - clock()
+        if (left <= 0) return false
+        if (resting == null) {
+            resting = scope.launch(confined) {
+                delay(left)
+                resting = null
+                readIfChanged(atOnce = true)
+            }
+        }
+        return true
     }
 
     private fun stop() {
         run?.cancel()
         run = null
         again = false
+        againAtOnce = false
     }
 
     private suspend fun read() {

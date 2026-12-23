@@ -1,5 +1,6 @@
 package eu.cleargallery.app.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Image
@@ -79,22 +80,33 @@ import eu.cleargallery.app.core.pagesStillThere
 import eu.cleargallery.app.data.MediaList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.withContext
 
 /** The size of the still picture that stands in for a video or for a photo that is being read. */
 internal const val STILL_PX = 1080
+
+/** How long a picture that took the place of a deleted one is safe from the rest of a double tap. */
+private const val DOUBLE_TAP_MS = 500L
 
 private val BAR = Color(0x99000000)
 private val BAR_HEIGHT = 64.dp
 
 /**
  * The pictures of the single view and the page that is open. Held by the ViewModel, so that turning the
- * phone keeps both.
+ * phone keeps both. [complete] is false if the list it is opened from was still being read.
  */
 @Stable
-class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
+class ViewerPosition(
+    items: List<MediaItem>,
+    page: Int,
+    version: String?,
+    complete: Boolean = true,
+    private val clock: () -> Long = SystemClock::uptimeMillis,
+) {
     // By reference: an equal list from a newer read has to be taken over as well, or [adopt] never ends.
     var items by mutableStateOf(items, referentialEqualityPolicy())
         private set
@@ -109,8 +121,12 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
 
     val current: MediaItem? get() = items.getOrNull(pager.currentPage)
 
-    /** What the view was opened with, for [follow]. */
-    private val opened = items
+    /** What belongs to the view if it was opened from the favorites, see [follow]. */
+    private val members = items.mapTo(HashSet()) { it.itemKey }
+
+    /** Whether [members] holds all favorites there were. */
+    var isWhole = complete
+        private set
 
     /** What was moved to the trash from here on. That it is missing is certain, whatever has been read. */
     private val deleted = HashSet<ItemKey>()
@@ -120,18 +136,34 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
         items.mapTo(deleted) { it.itemKey }
     }
 
+    /** The picture that took the place of a deleted one, and when. */
+    private var broughtUp: Pair<ItemKey, Long>? = null
+
+    /**
+     * Whether the open picture has only just taken the place of a deleted one. A tap on Delete is then
+     * still meant for the one before: nobody reacts to a new picture that fast.
+     */
+    fun isTooSoonToDelete(): Boolean =
+        broughtUp?.let { (key, at) -> key == current?.itemKey && clock() - at < DOUBLE_TAP_MS } ?: false
+
     /**
      * Keeps the pictures the view was opened with for as long as they are in [library], also those that
-     * are no longer favorites: a second tap on the heart has to reach the same picture. False as [adopt].
+     * are no longer favorites: a second tap on the heart has to reach the same picture. If the view was
+     * opened before all was read, the first complete [favorites] are added. False as [adopt].
      */
-    suspend fun follow(library: MediaList): Boolean {
+    suspend fun follow(library: MediaList, favorites: GridModel? = null): Boolean {
         // Which files these numbers stand for is not known. The next read tells.
         val newVersion = library.version ?: return true
         if (newVersion != version) return false
+        if (!isWhole && favorites != null && favorites.complete && favorites.version == version) {
+            favorites.timeline.items.mapTo(members) { it.itemKey }
+            isWhole = true
+        }
+        val belonging = members.toSet()
         val shown = items
         val gone = deleted.toSet()
         val pages = withContext(Dispatchers.Default) {
-            pagesStillThere(opened.mapTo(HashSet()) { it.itemKey }, shown, library.items, library.complete, gone)
+            pagesStillThere(belonging, shown, library.items, library.complete, gone)
         }
         return adopt(pages, complete = true, newVersion)
     }
@@ -162,6 +194,7 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
             version = newVersion
             if (newVersion != null) lastKnown = newVersion
             pager.requestScrollToPage(page)
+            if (gone && currentKey in deleted) broughtUp = new[page].itemKey to clock()
         }
         return true
     }
@@ -208,7 +241,7 @@ private fun Restore(model: GalleryViewModel, grid: GridModel?) {
         val wasViewed = model.viewedBefore()
         val page = withContext(Dispatchers.Default) { items.indexOfFirst(wasViewed) }
         if (page >= 0) {
-            model.restoreViewer(items, page, grid.version)
+            model.restoreViewer(grid, page)
         } else if (grid.complete) {
             model.closeViewer()
         }
@@ -231,7 +264,10 @@ private fun Viewer(
     LaunchedEffect(position, favorites) {
         if (favorites) {
             // Not the grid: what is unmarked here leaves it at once.
-            model.library.collectLatest { if (!position.follow(it)) model.closeViewer() }
+            val marked = if (position.isWhole) flowOf(null) else snapshotFlow { latest }
+            combine(model.library, marked) { library, all -> library to all }.collectLatest { (library, all) ->
+                if (!position.follow(library, all)) model.closeViewer()
+            }
         } else {
             snapshotFlow { latest }.filterNotNull().collectLatest {
                 if (!position.adopt(it.timeline.items, it.complete, it.version)) model.closeViewer()

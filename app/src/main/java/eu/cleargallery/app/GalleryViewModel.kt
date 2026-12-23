@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
-import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.Log
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -257,12 +256,12 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     fun openViewer(grid: GridModel, item: MediaItem) {
         val page = grid.timeline.items.binarySearch(item, timelineOrder)
         if (page < 0) return
-        viewer = ViewerPosition(grid.timeline.items, page, grid.version)
+        restoreViewer(grid, page)
         viewing(item)
     }
 
-    fun restoreViewer(items: List<MediaItem>, page: Int, version: String?) {
-        viewer = ViewerPosition(items, page, version)
+    fun restoreViewer(grid: GridModel, page: Int) {
+        viewer = ViewerPosition(grid.timeline.items, page, grid.version, grid.complete)
     }
 
     /** The single view shows [item] now. */
@@ -425,11 +424,9 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         trasher.delete(picker(picked.ids, picked.version), picked.version, access)
     }
 
-    private val deleteTaps = DoubleTap()
-
     /** Moves the item the single view shows to the trash. */
     fun delete(shown: MediaItem, version: String?, access: TrashAccess) {
-        if (deleteTaps.isRepeated(SystemClock.uptimeMillis())) return
+        if (viewer?.isTooSoonToDelete() == true) return
         trasher.delete(picker(shown, version), version, access)
     }
 

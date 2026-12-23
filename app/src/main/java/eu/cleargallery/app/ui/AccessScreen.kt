@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +42,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import eu.cleargallery.app.R
 import eu.cleargallery.app.ui.theme.LocalClearColors
 
@@ -102,6 +105,22 @@ internal fun isDialogBlocked(rationaleBefore: Boolean, rationaleAfter: Boolean, 
 internal fun opensSettings(rationaleBefore: Boolean, rationaleAfter: Boolean, elapsedMs: Long, unanswered: Boolean): Boolean =
     !rationaleBefore && !rationaleAfter && (unanswered || isDialogBlocked(false, false, elapsedMs))
 
+/** Lets one request through at a time: a second one would be answered at once, over Android's dialog. */
+internal class OneRequest {
+    private var running = false
+
+    /** False if there is one already. */
+    fun begin(): Boolean {
+        if (running) return false
+        running = true
+        return true
+    }
+
+    fun end() {
+        running = false
+    }
+}
+
 /** The permissions behind the dialog. The others have no rationale of their own. */
 internal fun Activity.showsRationale(): Boolean = accessPermissions()
     .filter { it != Manifest.permission.ACCESS_MEDIA_LOCATION }
@@ -119,8 +138,13 @@ fun AccessScreen() {
     var unanswered by rememberSaveable { mutableStateOf(false) }
     var rationaleBefore by rememberSaveable { mutableStateOf(false) }
     var askedAt by rememberSaveable { mutableLongStateOf(0L) }
+    // Not saved: after a rotation or a restart the button works in any case.
+    val one = remember { OneRequest() }
+    // Back in front, no dialog is open any more, also if its result never came.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { one.end() }
 
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        one.end()
         if (mediaAccess(activity) != Access.NONE) return@rememberLauncherForActivityResult
         val elapsed = SystemClock.elapsedRealtime() - askedAt
         val rationaleAfter = activity.showsRationale()
@@ -131,7 +155,8 @@ fun AccessScreen() {
     }
 
     AccessContent(
-        onAllow = {
+        onAllow = onAllow@{
+            if (!one.begin()) return@onAllow
             rationaleBefore = activity.showsRationale()
             askedAt = SystemClock.elapsedRealtime()
             request.launch(accessPermissions())

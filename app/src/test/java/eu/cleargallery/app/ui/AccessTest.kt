@@ -85,6 +85,16 @@ class AccessTest {
         }
     }
 
+    @Test fun aSecondTapDuringARequestIsIgnoredAndTheButtonComesBack() {
+        val one = OneRequest()
+        assertTrue(one.begin())
+        assertFalse(one.begin())
+        assertFalse(one.begin())
+        // With the result, or when the screen is in front again without one.
+        one.end()
+        assertTrue(one.begin())
+    }
+
     @Test fun firstDenialDoesNotBlock() {
         assertFalse(isDialogBlocked(rationaleBefore = false, rationaleAfter = true, elapsedMs = 2_000))
         assertFalse(isDialogBlocked(rationaleBefore = true, rationaleAfter = true, elapsedMs = 40))
