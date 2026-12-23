@@ -2,6 +2,7 @@ package eu.cleargallery.app.ui
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -88,7 +91,12 @@ private val Tab.icon get() = when (this) {
 
 /** Everything behind the permission: the areas of the bottom bar with the bar above them. */
 @Composable
-fun HomeScreen(model: GalleryViewModel, access: Access) {
+fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
+    val trashOpen by model.trashOpen.collectAsStateWithLifecycle()
+    if (trashOpen) {
+        TrashScreen(model, trash)
+        return
+    }
     val colors = LocalClearColors.current
     val tab by model.tab.collectAsStateWithLifecycle()
     val folder by model.folder.collectAsStateWithLifecycle()
@@ -98,14 +106,29 @@ fun HomeScreen(model: GalleryViewModel, access: Access) {
         if (openFolder != null) model.closeFolder() else model.selectTab(Tab.TIMELINE)
     }
 
+    val selection = model.selection
+    val selecting = selection.isNotEmpty()
+    // Declared after the one above, so that back ends the selection first.
+    BackHandler(enabled = selecting) { model.clearSelection() }
+
     Scaffold(
         containerColor = colors.page,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
-            val title = if (openFolder == null) stringResource(tab.title) else openFolderTitle(model, openFolder)
-            TopBar(title, onBack = if (openFolder == null) null else model::closeFolder)
+            if (selecting) {
+                SelectionTopBar(selection.size, onClose = model::clearSelection) { model.selectAll(model.shownGrid()) }
+            } else {
+                val title = if (openFolder == null) stringResource(tab.title) else openFolderTitle(model, openFolder)
+                TopBar(
+                    title,
+                    onBack = if (openFolder == null) null else model::closeFolder,
+                    onTrash = model::openTrash,
+                    onMediaAccess = { model.openMediaAccessSettings(trash) },
+                )
+            }
         },
-        bottomBar = { BottomBar(tab, model::selectTab) },
+        bottomBar = { if (selecting) ActionBar(model, trash) else BottomBar(tab, model::selectTab) },
+        snackbarHost = { MessageHost(model.snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             if (access == Access.PARTIAL) PartialBanner()
@@ -165,7 +188,11 @@ private fun Grid(
     val favorites by model.favoriteIds.collectAsStateWithLifecycle()
     when {
         grid == null || grid.timeline.items.isEmpty() && !grid.complete -> Loading()
-        grid.timeline.items.isEmpty() -> Empty(emptyText)
+        grid.timeline.items.isEmpty() -> {
+            // No grid is left to drop what has vanished from the selection.
+            LaunchedEffect(Unit) { model.clearSelection() }
+            Empty(emptyText)
+        }
         // Just turned, the timeline is still cut for the old width. Laid out, it could end up
         // shorter than the place the list is at, and that place would be lost.
         grid.columns != columns -> Unit
@@ -185,6 +212,9 @@ private fun Grid(
                 today = calendar.today,
                 zone = grid.zone,
                 onOpen = { model.openViewer(grid, it) },
+                selection = model.selection,
+                onSelect = model::select,
+                complete = grid.complete,
             )
         }
     }
@@ -204,7 +234,7 @@ private fun Folders(model: GalleryViewModel) {
 }
 
 @Composable
-private fun Loading() {
+internal fun Loading() {
     val label = stringResource(R.string.loading)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(
@@ -215,7 +245,7 @@ private fun Loading() {
 }
 
 @Composable
-private fun Empty(text: Int) {
+internal fun Empty(text: Int) {
     Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Text(
             stringResource(text),
@@ -227,33 +257,24 @@ private fun Empty(text: Int) {
 }
 
 @Composable
-private fun TopBar(title: String, onBack: (() -> Unit)?) {
-    val colors = LocalClearColors.current
+private fun TopBar(title: String, onBack: (() -> Unit)?, onTrash: () -> Unit, onMediaAccess: () -> Unit) {
     var menu by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(colors.page)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .heightIn(min = 56.dp)
-            .padding(horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    TopRow {
         if (onBack != null) {
             IconButton(onClick = onBack) { BarIcon(R.drawable.ic_back, R.string.back) }
         }
-        Text(
-            title,
-            color = colors.heading,
-            style = MaterialTheme.typography.titleLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp).semantics { heading() },
-        )
+        TopTitle(title)
         Box {
             IconButton(onClick = { menu = true }) { BarIcon(R.drawable.ic_more, R.string.menu) }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.trash)) },
+                    onClick = {
+                        menu = false
+                        onTrash()
+                    },
+                )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.about)) },
                     onClick = {
@@ -264,11 +285,86 @@ private fun TopBar(title: String, onBack: (() -> Unit)?) {
             }
         }
     }
-    if (about) AboutDialog(onDismiss = { about = false })
+    if (about) AboutDialog(onDismiss = { about = false }, onMediaAccess = onMediaAccess)
+}
+
+/** The row at the top of a screen, below the system's bar. */
+@Composable
+internal fun TopRow(content: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(LocalClearColors.current.page)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
 @Composable
-private fun BarIcon(icon: Int, label: Int) {
+internal fun RowScope.TopTitle(title: String) {
+    Text(
+        title,
+        color = LocalClearColors.current.heading,
+        style = MaterialTheme.typography.titleLarge,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp).semantics { heading() },
+    )
+}
+
+/** Stands in place of the top bar while items are selected. */
+@Composable
+internal fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> Unit) {
+    TopRow {
+        IconButton(onClick = onClose) { BarIcon(R.drawable.ic_close, R.string.close) }
+        TopTitle(pluralStringResource(R.plurals.items, count, count))
+        IconButton(onClick = onSelectAll) { BarIcon(R.drawable.ic_select_all, R.string.select_all) }
+    }
+}
+
+/** What can be done with the selected items. */
+@Composable
+private fun ActionBar(model: GalleryViewModel, trash: TrashRequests) {
+    val colors = LocalClearColors.current
+    val context = LocalContext.current
+    val favorites by model.favoriteIds.collectAsStateWithLifecycle()
+    val selection = model.selection
+    val marked = remember(selection, favorites) { selection.all { it in favorites } }
+    NavigationBar(containerColor = colors.raised) {
+        BarButton(R.drawable.ic_share, R.string.share) {
+            context.share(selection.size) { model.itemsNow(selection) }
+        }
+        BarButton(if (marked) R.drawable.ic_heart else R.drawable.ic_heart_outline, R.string.favorite) {
+            model.toggleFavorite()
+        }
+        BarButton(R.drawable.ic_delete, R.string.delete) { model.delete(selection, trash) }
+    }
+}
+
+@Composable
+internal fun RowScope.BarButton(icon: Int, label: Int, onClick: () -> Unit) {
+    val colors = LocalClearColors.current
+    NavigationBarItem(
+        selected = false,
+        onClick = onClick,
+        icon = {
+            Image(
+                painterResource(icon),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(colors.heading),
+                modifier = Modifier.size(24.dp),
+            )
+        },
+        label = { Text(stringResource(label)) },
+        colors = NavigationBarItemDefaults.colors(unselectedTextColor = colors.body),
+    )
+}
+
+@Composable
+internal fun BarIcon(icon: Int, label: Int) {
     Image(
         painterResource(icon),
         contentDescription = stringResource(label),
@@ -336,7 +432,7 @@ private fun PartialBanner() {
 }
 
 @Composable
-private fun AboutDialog(onDismiss: () -> Unit) {
+private fun AboutDialog(onDismiss: () -> Unit, onMediaAccess: () -> Unit) {
     val context = LocalContext.current
     val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     val noBrowser = stringResource(R.string.no_browser)
@@ -357,6 +453,12 @@ private fun AboutDialog(onDismiss: () -> Unit) {
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(stringResource(R.string.source_code))
+                }
+                // Android 11 has no such access.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    TextButton(onClick = onMediaAccess, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.media_access))
+                    }
                 }
             }
         },

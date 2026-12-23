@@ -5,7 +5,11 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,10 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -32,23 +39,37 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Heading
@@ -56,7 +77,11 @@ import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.Row as TimelineRow
 import eu.cleargallery.app.core.Timeline
+import eu.cleargallery.app.core.columnAt
+import eu.cleargallery.app.core.dragSelection
 import eu.cleargallery.app.core.headingFor
+import eu.cleargallery.app.core.itemIndexAt
+import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.ui.theme.LocalClearColors
 import java.time.Instant
@@ -67,10 +92,13 @@ import java.time.format.FormatStyle
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 val LocalThumbnails = staticCompositionLocalOf<Thumbnails> { error("No thumbnails provided") }
 
@@ -116,6 +144,10 @@ internal fun thumbnail(item: MediaItem, sizePx: Int, paused: () -> Boolean = { f
 /**
  * The tiles of [timeline] under a heading per day, [columns] in a row as the timeline was cut,
  * with a scroller at the end edge.
+ *
+ * Holding a tile selects it, swiping on from there extends the selection. While [selection] is not
+ * empty, a tap toggles. What is no longer in a [complete] timeline drops out of the selection.
+ * [badge] is a short text shown on the tile and read out with it.
  */
 @Composable
 fun MediaGrid(
@@ -126,7 +158,11 @@ fun MediaGrid(
     today: LocalDate,
     zone: ZoneId,
     onOpen: (MediaItem) -> Unit,
+    selection: Set<Long>,
+    onSelect: (Set<Long>) -> Unit,
     modifier: Modifier = Modifier,
+    complete: Boolean = true,
+    badge: ((MediaItem) -> String)? = null,
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val dayFormat = remember(locale) { dateFormat(locale, "EEEdMMMM") }
@@ -137,11 +173,29 @@ fun MediaGrid(
     val scope = rememberCoroutineScope()
     val restTimer = remember { arrayOfNulls<Job>(1) }
 
+    val selected by rememberUpdatedState(selection)
+    val select by rememberUpdatedState(onSelect)
+    val selecting = selection.isNotEmpty()
+
+    LaunchedEffect(timeline, complete) {
+        val before = selected
+        if (!complete || before.isEmpty()) return@LaunchedEffect
+        val kept = withContext(Dispatchers.Default) {
+            timeline.items.mapNotNullTo(HashSet()) { item -> item.id.takeIf { it in before } }
+        }
+        // Not if the selection has changed meanwhile: the next timeline or action sorts that out.
+        if (kept.size != before.size && selected === before) select(kept)
+    }
+
     BoxWithConstraints(modifier.fillMaxSize()) {
         val gapPx = with(LocalDensity.current) { GAP.roundToPx() }
         val tilePx = ((constraints.maxWidth - (columns - 1) * gapPx) / columns).coerceAtLeast(1)
 
-        LazyColumn(Modifier.fillMaxSize(), state = listState, verticalArrangement = Arrangement.spacedBy(GAP)) {
+        LazyColumn(
+            Modifier.fillMaxSize().swipeSelection(timeline, columns, gapPx, listState, { selected }, { select(it) }),
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(GAP),
+        ) {
             items(
                 count = timeline.rows.size,
                 key = { index ->
@@ -178,6 +232,9 @@ fun MediaGrid(
                                     dateAndTime = dateAndTime,
                                     paused = { !resting },
                                     onOpen = onOpen,
+                                    selected = if (selecting) item.id in selection else null,
+                                    onToggle = { id -> select(if (id in selected) selected - id else selected + id) },
+                                    badge = badge?.invoke(item),
                                     modifier = Modifier.weight(1f).aspectRatio(1f),
                                 )
                             }
@@ -223,23 +280,46 @@ private fun Tile(
     dateAndTime: String,
     paused: () -> Boolean,
     onOpen: (MediaItem) -> Unit,
+    selected: Boolean?,
+    onToggle: (Long) -> Unit,
+    badge: String?,
     modifier: Modifier,
 ) {
     val colors = LocalClearColors.current
     val kind = stringResource(if (item.kind == Kind.VIDEO) R.string.kind_video else R.string.kind_photo)
     val marked = if (favorite) ", " + stringResource(R.string.favorite) else ""
-    val description = "$kind, $dateAndTime$marked"
+    val description = "$kind, $dateAndTime$marked" + if (badge != null) ", $badge" else ""
     val open by rememberUpdatedState(onOpen)
+    val toggle by rememberUpdatedState(onToggle)
     val bitmap = thumbnail(item, sizePx, paused)
+    val select = stringResource(R.string.select)
+    // Each tile can be chosen on its own, also with a screen reader, which cannot swipe.
+    val action = if (selected == null) {
+        Modifier
+            .clickable(role = Role.Button) { open(item) }
+            .semantics {
+                onLongClick(select) {
+                    toggle(item.id)
+                    true
+                }
+            }
+    } else {
+        Modifier.toggleable(selected, role = Role.Checkbox) { toggle(item.id) }
+    }
 
     Box(
         modifier
-            .background(colors.soft)
-            .clickable(role = Role.Button) { open(item) }
+            .background(if (selected == true) colors.tint else colors.soft)
+            .then(action)
             .semantics { contentDescription = description },
     ) {
         if (bitmap != null) {
-            Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            val picture = if (selected == true) {
+                Modifier.fillMaxSize().padding(8.dp).clip(RoundedCornerShape(8.dp))
+            } else {
+                Modifier.fillMaxSize()
+            }
+            Image(bitmap.asImageBitmap(), null, picture, contentScale = ContentScale.Crop)
         } else {
             Image(
                 painter = painterResource(if (item.kind == Kind.VIDEO) R.drawable.ic_video else R.drawable.ic_photo),
@@ -248,8 +328,21 @@ private fun Tile(
                 modifier = Modifier.align(Alignment.Center).size(28.dp),
             )
         }
+        if (selected != null) SelectionMark(selected, Modifier.align(Alignment.TopStart))
         if (favorite) {
             Badge(Modifier.align(Alignment.BottomStart)) { Symbol(R.drawable.ic_heart) }
+        }
+        if (badge != null) {
+            Badge(Modifier.align(Alignment.BottomStart)) {
+                Text(
+                    badge,
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    // The description of the tile says it.
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
         }
         if (item.kind == Kind.VIDEO) {
             Badge(Modifier.align(Alignment.BottomEnd)) {
@@ -269,6 +362,24 @@ private fun Tile(
     }
 }
 
+@Composable
+private fun SelectionMark(selected: Boolean, modifier: Modifier) {
+    val colors = LocalClearColors.current
+    val circle = modifier.padding(6.dp).size(22.dp)
+    if (selected) {
+        Box(circle.background(colors.action, CircleShape), contentAlignment = Alignment.Center) {
+            Image(
+                painterResource(R.drawable.ic_check),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(colors.onAction),
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    } else {
+        Box(circle.background(SCRIM, CircleShape).border(2.dp, Color.White, CircleShape))
+    }
+}
+
 /** A mark on a tile, readable on any picture. */
 @Composable
 private fun Badge(modifier: Modifier, content: @Composable () -> Unit) {
@@ -283,3 +394,118 @@ private fun Badge(modifier: Modifier, content: @Composable () -> Unit) {
 private fun Symbol(icon: Int) {
     Image(painterResource(icon), null, Modifier.size(12.dp), colorFilter = ColorFilter.tint(Color.White))
 }
+
+/** How close to the upper or lower edge a swipe scrolls the grid, and how fast at most. */
+private val EDGE = 72.dp
+private val EDGE_SPEED = 1200.dp
+
+/** One swipe of a selection, from holding a tile until the finger is lifted. */
+private class Swipe(val anchor: MediaItem, val base: Set<Long>, val start: Offset) {
+    var at by mutableStateOf(start)
+    var last = -1
+    var moved = false
+}
+
+/**
+ * Holding a tile and swiping on from there. It takes the pointer before the tiles and the list do,
+ * so that neither a tap nor a scroll comes of it.
+ */
+@Composable
+private fun Modifier.swipeSelection(
+    timeline: Timeline,
+    columns: Int,
+    gapPx: Int,
+    listState: LazyListState,
+    selection: () -> Set<Long>,
+    onSelect: (Set<Long>) -> Unit,
+): Modifier {
+    val current by rememberUpdatedState(timeline)
+    val currentColumns by rememberUpdatedState(columns)
+    val rtl by rememberUpdatedState(LocalLayoutDirection.current == LayoutDirection.Rtl)
+    val haptic = LocalHapticFeedback.current
+    var swipe by remember { mutableStateOf<Swipe?>(null) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+
+    fun itemAt(at: Offset, clamp: Boolean): Int? {
+        val y = at.y.roundToInt().coerceIn(0, (size.height - 1).coerceAtLeast(0))
+        val row = listState.layoutInfo.visibleItemsInfo.find { y >= it.offset && y < it.offset + it.size + gapPx }
+            ?: return null
+        val column = columnAt(at.x, size.width, currentColumns, gapPx, rtl)
+        return itemIndexAt(current, row.index, column, clamp)
+    }
+
+    fun update(swipe: Swipe) {
+        val to = itemAt(swipe.at, clamp = true) ?: return
+        if (to == swipe.last) return
+        val items = current.items
+        // The timeline can have been built anew since the swipe began.
+        val anchor = items.binarySearch(swipe.anchor, timelineOrder)
+        if (anchor < 0) return
+        swipe.last = to
+        val ids = object : AbstractList<Long>() {
+            override val size get() = items.size
+            override fun get(index: Int) = items[index].id
+        }
+        onSelect(dragSelection(swipe.base, ids, anchor, to))
+    }
+
+    val density = LocalDensity.current
+    val running = swipe
+    LaunchedEffect(running) {
+        if (running == null) return@LaunchedEffect
+        val edge = with(density) { EDGE.toPx() }
+        val fastest = with(density) { EDGE_SPEED.toPx() }
+        var before = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val seconds = (now - before) / 1e9f
+            before = now
+            val y = running.at.y
+            val depth = when {
+                !running.moved -> 0f
+                y < edge -> -(edge - y) / edge
+                y > size.height - edge -> (y - size.height + edge) / edge
+                else -> 0f
+            }.coerceIn(-1f, 1f)
+            if (depth != 0f && listState.scrollBy(depth * fastest * seconds) != 0f) update(running)
+        }
+    }
+
+    return onSizeChanged { size = it }.pointerInput(listState) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            // A tap that stops a fling is not the start of a selection.
+            if (listState.isScrollInProgress || !heldStill(down)) return@awaitEachGesture
+            val start = itemAt(down.position, clamp = false) ?: return@awaitEachGesture
+            val held = Swipe(current.items[start], selection(), down.position)
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            update(held)
+            swipe = held
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val finger = event.changes.find { it.id == down.id }
+                    event.changes.forEach { it.consume() }
+                    if (finger == null || !finger.pressed) break
+                    held.at = finger.position
+                    if ((held.at - held.start).getDistance() > viewConfiguration.touchSlop) held.moved = true
+                    update(held)
+                }
+            } finally {
+                swipe = null
+            }
+        }
+    }
+}
+
+/** Whether one finger stays where it went down for as long as a long press takes. */
+private suspend fun AwaitPointerEventScope.heldStill(down: PointerInputChange): Boolean =
+    withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+        while (true) {
+            val event = awaitPointerEvent()
+            val finger = event.changes.find { it.id == down.id }
+            if (finger == null || !finger.pressed || finger.isConsumed || event.changes.size > 1) break
+            if ((finger.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+        }
+        false
+    } ?: true

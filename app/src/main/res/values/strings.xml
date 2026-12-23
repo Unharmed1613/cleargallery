@@ -53,4 +53,40 @@
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>
     </plurals>
+    <string name="select">Select</string>
+    <string name="select_all">Select all</string>
+    <string name="share">Share</string>
+    <string name="delete">Delete</string>
+    <string name="use_as">Use as</string>
+    <string name="restore">Restore</string>
+    <string name="undo">Undo</string>
+    <string name="trash">Trash</string>
+    <string name="trash_note">Android deletes these items for good when their time is up.</string>
+    <string name="trash_empty">The trash is empty.</string>
+    <string name="trash_failed">The trash cannot be read.</string>
+    <string name="media_access">Delete without being asked</string>
+    <string name="media_offer_title">Delete without being asked every time?</string>
+    <string name="media_offer_text">Android asks for confirmation each time an app deletes photos. If you allow cleargallery to manage media, that question goes away. Deleted photos can still be restored.</string>
+    <string name="media_offer_allow">Allow once</string>
+    <string name="media_offer_later">Not now</string>
+    <plurals name="trashed">
+        <item quantity="one">%d item deleted</item>
+        <item quantity="other">%d items deleted</item>
+    </plurals>
+    <plurals name="not_trashed">
+        <item quantity="one">%d item could not be deleted.</item>
+        <item quantity="other">%d items could not be deleted.</item>
+    </plurals>
+    <plurals name="not_restored">
+        <item quantity="one">%d item could not be restored.</item>
+        <item quantity="other">%d items could not be restored.</item>
+    </plurals>
+    <plurals name="days_left">
+        <item quantity="one">%d day left</item>
+        <item quantity="other">%d days left</item>
+    </plurals>
+    <plurals name="share_limit">
+        <item quantity="one">You can share up to %d item at once.</item>
+        <item quantity="other">You can share up to %d items at once.</item>
+    </plurals>
 </resources>

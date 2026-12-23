@@ -6,12 +6,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.cleargallery.app.ui.Access
 import eu.cleargallery.app.ui.AccessScreen
 import eu.cleargallery.app.ui.HomeScreen
+import eu.cleargallery.app.ui.MediaAccessOffer
+import eu.cleargallery.app.ui.TrashRequests
 import eu.cleargallery.app.ui.ViewerScreen
 import eu.cleargallery.app.ui.mediaAccess
 import eu.cleargallery.app.ui.theme.ClearGalleryTheme
@@ -19,18 +21,21 @@ import eu.cleargallery.app.ui.theme.ClearGalleryTheme
 class MainActivity : ComponentActivity() {
     private var access by mutableStateOf(Access.NONE)
     private val gallery: GalleryViewModel by viewModels()
+    private lateinit var trash: TrashRequests
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         access = mediaAccess(this)
+        trash = TrashRequests(this)
         setContent {
             ClearGalleryTheme {
                 if (access == Access.NONE) {
                     AccessScreen()
                 } else {
                     val viewed by gallery.viewedId.collectAsStateWithLifecycle()
-                    if (viewed == null) HomeScreen(gallery, access) else ViewerScreen(gallery)
+                    if (viewed == null) HomeScreen(gallery, access, trash) else ViewerScreen(gallery, trash)
+                    MediaAccessOffer(gallery)
                 }
             }
         }

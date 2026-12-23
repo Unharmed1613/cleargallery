@@ -28,6 +28,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -121,7 +124,7 @@ class ViewerPosition(items: List<MediaItem>, page: Int) {
 
 /** One picture or video after the other on black, with bars that a tap hides and shows. */
 @Composable
-fun ViewerScreen(model: GalleryViewModel) {
+fun ViewerScreen(model: GalleryViewModel, trash: TrashRequests) {
     val tab by model.tab.collectAsStateWithLifecycle()
     val folder by model.folder.collectAsStateWithLifecycle()
     val source = when (tab) {
@@ -145,7 +148,7 @@ fun ViewerScreen(model: GalleryViewModel) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         } else {
             CompositionLocalProvider(LocalThumbnails provides model.thumbnails) {
-                Viewer(model, position, grid)
+                Viewer(model, position, grid, trash)
             }
         }
     }
@@ -169,7 +172,7 @@ private fun Restore(model: GalleryViewModel, grid: GridModel?) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: GridModel?) {
+private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: GridModel?, trash: TrashRequests) {
     val latest by rememberUpdatedState(grid)
     LaunchedEffect(position) {
         snapshotFlow { latest }.filterNotNull().collectLatest {
@@ -187,6 +190,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
     LaunchedEffect(openId) { if (openId != detailsOf) detailsOf = null }
     SystemBars(visible = bars)
 
+    val context = LocalContext.current
     val activity = LocalActivity.current
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         // Turning the phone also stops the activity; the video goes on then.
@@ -242,6 +246,13 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = 8.dp, end = 12.dp),
                 )
+                if (item.kind == Kind.PHOTO) {
+                    OverflowMenu {
+                        position.current?.let { open -> model.itemsNow(setOf(open.id)).firstOrNull() }
+                            ?.takeIf { it.kind == Kind.PHOTO }
+                            ?.let(context::useAs)
+                    }
+                }
             }
             val favorites by model.favoriteIds.collectAsStateWithLifecycle()
             val favorite = item.id in favorites
@@ -253,6 +264,14 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     .windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
+                BarAction(
+                    icon = R.drawable.ic_share,
+                    label = R.string.share,
+                    modifier = Modifier.weight(1f).clickable(role = Role.Button) {
+                        model.video.pause()
+                        position.current?.let { open -> context.share(1) { model.itemsNow(setOf(open.id)) } }
+                    },
+                )
                 BarAction(
                     icon = if (favorite) R.drawable.ic_heart else R.drawable.ic_heart_outline,
                     label = R.string.favorite,
@@ -266,8 +285,25 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     label = R.string.details,
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) { detailsOf = item.id },
                 )
+                BarAction(
+                    icon = R.drawable.ic_delete,
+                    label = R.string.delete,
+                    modifier = Modifier.weight(1f).clickable(role = Role.Button) {
+                        model.video.pause()
+                        position.current?.let { model.delete(setOf(it.id), trash) }
+                    },
+                )
             }
         }
+
+        // A video has its controls at the bottom, so the message goes to the top there.
+        val atTop = item?.kind == Kind.VIDEO
+        MessageHost(
+            model.snackbar,
+            Modifier
+                .align(if (atTop) Alignment.TopCenter else Alignment.BottomCenter)
+                .windowInsetsPadding(between),
+        )
 
         if (item != null && item.id == detailsOf) {
             val folders by model.folders.collectAsStateWithLifecycle()
@@ -276,6 +312,24 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     detailsOf = null
                 }
             }
+        }
+    }
+}
+
+/** What is needed less often than the actions in the bottom bar. */
+@Composable
+private fun OverflowMenu(onUseAs: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) { BarImage(R.drawable.ic_more, stringResource(R.string.menu)) }
+        DropdownMenu(open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.use_as)) },
+                onClick = {
+                    open = false
+                    onUseAs()
+                },
+            )
         }
     }
 }
