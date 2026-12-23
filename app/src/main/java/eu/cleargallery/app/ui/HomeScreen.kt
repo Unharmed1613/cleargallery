@@ -68,7 +68,6 @@ import eu.cleargallery.app.GridModel
 import eu.cleargallery.app.R
 import eu.cleargallery.app.Source
 import eu.cleargallery.app.Tab
-import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.ui.theme.LocalClearColors
@@ -89,7 +88,7 @@ private val Tab.icon get() = when (this) {
 
 /** Everything behind the permission: the areas of the bottom bar with the bar above them. */
 @Composable
-fun HomeScreen(model: GalleryViewModel, access: Access, onOpen: (MediaItem) -> Unit) {
+fun HomeScreen(model: GalleryViewModel, access: Access) {
     val colors = LocalClearColors.current
     val tab by model.tab.collectAsStateWithLifecycle()
     val folder by model.folder.collectAsStateWithLifecycle()
@@ -116,10 +115,10 @@ fun HomeScreen(model: GalleryViewModel, access: Access, onOpen: (MediaItem) -> U
 
                 CompositionLocalProvider(LocalThumbnails provides model.thumbnails) {
                     when {
-                        openFolder != null -> FolderGrid(model, openFolder, columns, onOpen)
+                        openFolder != null -> FolderGrid(model, openFolder, columns)
                         tab == Tab.FOLDERS -> Folders(model)
-                        tab == Tab.FAVORITES -> FavoritesGrid(model, columns, onOpen)
-                        else -> TimelineGrid(model, columns, onOpen)
+                        tab == Tab.FAVORITES -> FavoritesGrid(model, columns)
+                        else -> TimelineGrid(model, columns)
                     }
                 }
             }
@@ -136,27 +135,22 @@ private fun openFolderTitle(model: GalleryViewModel, folder: Source.InFolder): S
 }
 
 @Composable
-private fun TimelineGrid(model: GalleryViewModel, columns: Int, onOpen: (MediaItem) -> Unit) {
+private fun TimelineGrid(model: GalleryViewModel, columns: Int) {
     val grid by model.timeline.collectAsStateWithLifecycle()
-    Grid(model, grid, columns, model.timelinePosition, R.string.timeline_empty, onOpen)
+    Grid(model, grid, columns, model.timelinePosition, R.string.timeline_empty)
 }
 
 @Composable
-private fun FolderGrid(
-    model: GalleryViewModel,
-    folder: Source.InFolder,
-    columns: Int,
-    onOpen: (MediaItem) -> Unit,
-) {
+private fun FolderGrid(model: GalleryViewModel, folder: Source.InFolder, columns: Int) {
     val grid by model.folderTimeline.collectAsStateWithLifecycle()
     // Until the folder that was just opened is ready, the one before is still there.
-    Grid(model, grid?.takeIf { it.source == folder }, columns, model.folderPosition, R.string.folder_empty, onOpen)
+    Grid(model, grid?.takeIf { it.source == folder }, columns, model.folderPosition, R.string.folder_empty)
 }
 
 @Composable
-private fun FavoritesGrid(model: GalleryViewModel, columns: Int, onOpen: (MediaItem) -> Unit) {
+private fun FavoritesGrid(model: GalleryViewModel, columns: Int) {
     val grid by model.favoriteTimeline.collectAsStateWithLifecycle()
-    Grid(model, grid, columns, model.favoritesPosition, R.string.favorites_empty, onOpen)
+    Grid(model, grid, columns, model.favoritesPosition, R.string.favorites_empty)
 }
 
 @Composable
@@ -166,7 +160,6 @@ private fun Grid(
     columns: Int,
     position: GridPosition,
     emptyText: Int,
-    onOpen: (MediaItem) -> Unit,
 ) {
     val calendar by model.calendar.collectAsStateWithLifecycle()
     val favorites by model.favoriteIds.collectAsStateWithLifecycle()
@@ -178,6 +171,12 @@ private fun Grid(
         grid.columns != columns -> Unit
         else -> {
             Snapshot.withoutReadObservation { position.follow(grid) }
+            model.reveal?.let { item ->
+                LaunchedEffect(item, grid) {
+                    position.reveal(grid, item)
+                    model.revealed()
+                }
+            }
             MediaGrid(
                 timeline = grid.timeline,
                 columns = grid.columns,
@@ -185,7 +184,7 @@ private fun Grid(
                 favorites = favorites,
                 today = calendar.today,
                 zone = grid.zone,
-                onOpen = onOpen,
+                onOpen = { model.openViewer(grid, it) },
             )
         }
     }

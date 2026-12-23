@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.storage.StorageManager
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
@@ -17,8 +20,11 @@ import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.foldersOf
 import eu.cleargallery.app.core.namesByVolume
+import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.ui.GridPosition
+import eu.cleargallery.app.ui.VideoPlayback
+import eu.cleargallery.app.ui.ViewerPosition
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +71,8 @@ data class Calendar(val today: LocalDate, val zone: ZoneId)
 private const val TAB = "tab"
 private const val VOLUME = "folderVolume"
 private const val PATH = "folderPath"
+private const val VIEWED = "viewed"
+private const val VIEWED_FILE = "viewedFile"
 
 private fun now(): Calendar = ZoneId.systemDefault().let { Calendar(LocalDate.now(it), it) }
 
@@ -101,6 +109,19 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         private set
     val foldersState = LazyGridState()
     val favoritesPosition = GridPosition()
+
+    /** The item the single view shows, null while it is closed. It shows the current area. */
+    val viewedId: StateFlow<Long?> = saved.getStateFlow(VIEWED, null)
+
+    /** The pages of the single view. Null while it is closed, and until it is found again after a restart. */
+    var viewer by mutableStateOf<ViewerPosition?>(null)
+        private set
+
+    val video = VideoPlayback(application)
+
+    /** The picture whose tile the grid shall bring into view. */
+    var reveal by mutableStateOf<MediaItem?>(null)
+        private set
 
     val timeline: StateFlow<GridModel?> = models(media.items.map { list ->
         list?.let { Triple(Source.All, it.items, it.complete) }
@@ -162,6 +183,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     }
 
     override fun onCleared() {
+        video.release()
         getApplication<Application>().unregisterReceiver(dayChange)
     }
 
@@ -174,7 +196,55 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     }
 
     fun selectTab(tab: Tab) {
+        reveal = null
         saved[TAB] = tab.name
+    }
+
+    /** Sets the columns if no grid has done so, so that there are timelines to view. */
+    fun ensureColumns(count: Int) {
+        columns.compareAndSet(0, count)
+    }
+
+    fun openViewer(grid: GridModel, item: MediaItem) {
+        val page = grid.timeline.items.binarySearch(item, timelineOrder)
+        if (page < 0) return
+        viewer = ViewerPosition(grid.timeline.items, page)
+        viewing(item)
+    }
+
+    fun restoreViewer(items: List<MediaItem>, page: Int) {
+        viewer = ViewerPosition(items, page)
+    }
+
+    /** The single view shows [item] now. */
+    fun viewing(item: MediaItem) {
+        saved[VIEWED_FILE] = file(item)
+        saved[VIEWED] = item.id
+        video.keepOnly(item.id)
+    }
+
+    /**
+     * Tells what was viewed before the process ended, also off the main thread. The number alone could
+     * by now be another file's.
+     */
+    fun viewedBefore(): (MediaItem) -> Boolean {
+        val id = viewedId.value
+        val viewed: String? = saved[VIEWED_FILE]
+        return { it.id == id && file(it) == viewed }
+    }
+
+    private fun file(item: MediaItem) = "${item.size}/${item.name}"
+
+    fun closeViewer() {
+        viewer?.current?.let { reveal = it }
+        video.release()
+        viewer = null
+        saved[VIEWED_FILE] = null
+        saved[VIEWED] = null
+    }
+
+    fun revealed() {
+        reveal = null
     }
 
     // In the scope of the process: leaving right after the tap must not cancel the write.
@@ -193,6 +263,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     }
 
     private fun setFolder(folder: Source.InFolder?) {
+        reveal = null
         saved[VOLUME] = folder?.volume
         saved[PATH] = folder?.relativePath
         _folder.value = folder

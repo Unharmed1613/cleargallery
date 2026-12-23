@@ -5,7 +5,7 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,13 +37,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -85,6 +85,22 @@ private val SCRIM = Color(0x99000000)
 internal fun dateFormat(locale: Locale, skeleton: String): DateTimeFormatter =
     DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
 
+/** Writes a moment as date and time, the way both are usual on this phone. */
+@Composable
+internal fun rememberDateAndTime(zone: ZoneId): (Long) -> String {
+    val locale = LocalConfiguration.current.locales[0]
+    val context = LocalContext.current
+    return remember(locale, context, zone) {
+        val date = DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale)
+        val time = DateFormat.getTimeFormat(context).apply { timeZone = TimeZone.getTimeZone(zone) }
+        val write: (Long) -> String = { millis ->
+            val moment = Instant.ofEpochMilli(millis)
+            "${date.format(moment.atZone(zone))}, ${time.format(Date.from(moment))}"
+        }
+        write
+    }
+}
+
 /** A picture of [item] once it is loaded, null until then and for a broken file. */
 @Composable
 internal fun thumbnail(item: MediaItem, sizePx: Int, paused: () -> Boolean = { false }): Bitmap? {
@@ -113,13 +129,9 @@ fun MediaGrid(
     modifier: Modifier = Modifier,
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val context = LocalContext.current
     val dayFormat = remember(locale) { dateFormat(locale, "EEEdMMMM") }
     val yearFormat = remember(locale) { dateFormat(locale, "EEEdMMMMyyyy") }
-    val labelDate = remember(locale) { DateTimeFormatter.ofLocalizedDate(FormatStyle.LONG).withLocale(locale) }
-    val labelTime = remember(locale, context, zone) {
-        DateFormat.getTimeFormat(context).apply { this.timeZone = TimeZone.getTimeZone(zone) }
-    }
+    val labelOf = rememberDateAndTime(zone)
 
     var resting by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
@@ -158,10 +170,7 @@ fun MediaGrid(
                             }
                             val item = timeline.items[row.first + column]
                             key(item.id) {
-                                val dateAndTime = remember(item.takenAt, labelDate, labelTime) {
-                                    val taken = Instant.ofEpochMilli(item.takenAt)
-                                    "${labelDate.format(taken.atZone(zone))}, ${labelTime.format(Date.from(taken))}"
-                                }
+                                val dateAndTime = remember(item.takenAt, labelOf) { labelOf(item.takenAt) }
                                 Tile(
                                     item = item,
                                     sizePx = tilePx,
@@ -226,9 +235,8 @@ private fun Tile(
     Box(
         modifier
             .background(colors.soft)
-            // Not clickable: screen readers must not announce an action that does nothing yet.
-            .pointerInput(item) { detectTapGestures { open(item) } }
-            .clearAndSetSemantics { contentDescription = description },
+            .clickable(role = Role.Button) { open(item) }
+            .semantics { contentDescription = description },
     ) {
         if (bitmap != null) {
             Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -252,6 +260,8 @@ private fun Tile(
                         DateUtils.formatElapsedTime(item.durationMs / 1000),
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
+                        // The description of the tile says what it is.
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
             }

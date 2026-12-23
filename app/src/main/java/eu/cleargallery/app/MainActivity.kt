@@ -6,11 +6,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import eu.cleargallery.app.ui.Access
 import eu.cleargallery.app.ui.AccessScreen
 import eu.cleargallery.app.ui.HomeScreen
+import eu.cleargallery.app.ui.ViewerScreen
 import eu.cleargallery.app.ui.mediaAccess
 import eu.cleargallery.app.ui.theme.ClearGalleryTheme
 
@@ -27,8 +29,8 @@ class MainActivity : ComponentActivity() {
                 if (access == Access.NONE) {
                     AccessScreen()
                 } else {
-                    // The single view that a tile opens follows with its own task.
-                    HomeScreen(gallery, access, onOpen = {})
+                    val viewed by gallery.viewedId.collectAsStateWithLifecycle()
+                    if (viewed == null) HomeScreen(gallery, access) else ViewerScreen(gallery)
                 }
             }
         }
