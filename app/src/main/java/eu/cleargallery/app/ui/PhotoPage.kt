@@ -88,9 +88,15 @@ private fun TiledPhoto(
     val thumbnails = if (media.item != null) LocalThumbnails.current else null
     // Taken once: another preview would be another source.
     val preview = remember { media.item?.let { thumbnails?.cached(it) }?.asImageBitmap() }
+    val resolver = LocalContext.current.contentResolver
     val failed by rememberUpdatedState(onUnsupported)
     val source = remember {
-        GuardedSource(SubSamplingImageSource.contentUri(media.uri, preview)) {
+        val file = if (media.item != null) {
+            SubSamplingImageSource.contentUri(media.uri, preview)
+        } else {
+            ForeignSource { foreignBytes(resolver, media.uri) }
+        }
+        GuardedSource(file) {
             Log.w(TAG, "A part of item ${media.id} cannot be read: ${it.javaClass.simpleName}")
             failed()
         }
@@ -178,7 +184,8 @@ private fun WholePhoto(
 ) {
     val resolver = LocalContext.current.contentResolver
     val decoded by produceState<Decoded?>(null) {
-        value = Decoded(withContext(Dispatchers.IO) { decode(resolver, media) })
+        val reads = if (media.item != null) Dispatchers.IO else ForeignReads
+        value = Decoded(withContext(reads) { decode(resolver, media) })
     }
     val bitmap = decoded?.bitmap
     if (bitmap != null) {

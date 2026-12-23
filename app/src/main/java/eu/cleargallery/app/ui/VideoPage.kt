@@ -54,7 +54,6 @@ import androidx.media3.ui.compose.material3.indicator.ProgressSlider
 import eu.cleargallery.app.R
 import eu.cleargallery.app.ui.theme.ClearGalleryTheme
 import androidx.media3.common.MediaItem as PlayerItem
-import androidx.media3.common.util.Log as PlayerLog
 
 private const val TAG = "VideoPlayback"
 
@@ -62,8 +61,6 @@ private const val TAG = "VideoPlayback"
  * The one player of a single view. Held by the ViewModel, so that a video goes on when the phone is turned.
  * It exists only from the tap on play until the page of its video is left.
  */
-// media3 still calls the switch for its log unstable.
-@androidx.annotation.OptIn(UnstableApi::class)
 class VideoPlayback(private val context: Context) {
     var player by mutableStateOf<ExoPlayer?>(null)
         private set
@@ -76,11 +73,11 @@ class VideoPlayback(private val context: Context) {
     var playing by mutableStateOf(false)
         private set
 
+    // media3 still calls its list of types unstable.
+    @androidx.annotation.OptIn(UnstableApi::class)
     fun play(media: PageMedia) {
         release()
         itemId = media.id
-        // The player would log its errors with the address of the file, which can be one of another app.
-        PlayerLog.setLogStackTraces(false)
         player = ExoPlayer.Builder(context)
             // The app may not keep the phone awake; the screen stays on by itself while a video plays.
             .setWakeMode(C.WAKE_MODE_NONE)

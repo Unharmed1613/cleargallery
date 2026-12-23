@@ -1,6 +1,7 @@
 package eu.cleargallery.app
 
 import android.app.Application
+import androidx.media3.common.util.UnstableApi
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.data.ChosenPerRow
 import eu.cleargallery.app.data.Favorites
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import androidx.media3.common.util.Log as PlayerLog
 
 /** Holds the objects that live as long as the process. */
 class ClearGalleryApp : Application() {
@@ -32,8 +34,13 @@ class ClearGalleryApp : Application() {
     /** The size of the tiles, the same in every area. */
     val perRow by lazy { ChosenPerRow(settings, scope) }
 
+    // media3 still calls the switch for its log unstable.
+    @androidx.annotation.OptIn(UnstableApi::class)
     override fun onCreate() {
         super.onCreate()
+        // The player would log errors with the address of the file, which can be one of another app.
+        // VideoPlayback logs the kind of error itself.
+        PlayerLog.setLogLevel(PlayerLog.LOG_LEVEL_OFF)
         // Read from the start, beside the library: the timeline waits for both.
         hidden
         perRow

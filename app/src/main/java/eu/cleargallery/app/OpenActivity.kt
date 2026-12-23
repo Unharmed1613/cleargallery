@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Process
+import android.provider.MediaStore
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -57,20 +58,22 @@ import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.ui.BAR
 import eu.cleargallery.app.ui.BAR_HEIGHT
 import eu.cleargallery.app.ui.BarImage
+import eu.cleargallery.app.ui.ForeignReads
 import eu.cleargallery.app.ui.PageMedia
 import eu.cleargallery.app.ui.PhotoPage
 import eu.cleargallery.app.ui.SystemBars
 import eu.cleargallery.app.ui.VideoPage
 import eu.cleargallery.app.ui.VideoPlayback
 import eu.cleargallery.app.ui.kindOf
+import eu.cleargallery.app.ui.leavable
 import eu.cleargallery.app.ui.theme.ClearGalleryTheme
 import java.io.FileNotFoundException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -79,8 +82,8 @@ private const val TAG = "OpenActivity"
 private const val URI = "uri"
 private const val TYPE = "type"
 
-/** How long the other app may take to hand over the file. It may have to fetch it from a server first. */
-private const val ANSWER_MS = 30_000L
+/** How long the other app may take to tell the type. After that, what the sender calls it counts. */
+private const val TYPE_MS = 10_000L
 
 /** What is there sooner shows no sign of loading, which would only flash. */
 private const val PATIENCE_MS = 500L
@@ -134,6 +137,7 @@ class OpenActivity : ComponentActivity() {
                 null
             },
             claimsGrant = intent.flags and read != 0,
+            lendable = isMediaStore(uri.authority),
         )
     }
 
@@ -149,45 +153,45 @@ class OpenActivity : ComponentActivity() {
 /**
  * Whether a file may be shown. [granted] is a grant Android has recorded. It records none for what the
  * gallery may read anyway, so then it depends on whether the sender could read the file itself. Where
- * Android does not tell ([senderCouldRead] is null), the sender must at least have sent a grant along:
- * [claimsGrant]. That is only its word, but nothing of the file ever gets back to it.
+ * Android does not tell ([senderCouldRead] is null), what is [lendable], that is readable by the gallery's
+ * own permission, must at least come with a grant: [claimsGrant]. That is only the word of the sender,
+ * but nothing of the file ever gets back to it.
  */
-internal fun mayShow(granted: Boolean, senderCouldRead: Boolean?, claimsGrant: Boolean): Boolean =
-    granted || (senderCouldRead ?: claimsGrant)
+internal fun mayShow(granted: Boolean, senderCouldRead: Boolean?, claimsGrant: Boolean, lendable: Boolean): Boolean =
+    granted || (senderCouldRead ?: (claimsGrant || !lendable))
+
+/** Whether [authority] is MediaStore, the one place the gallery has a permission for. "10@media" is that of user 10. */
+internal fun isMediaStore(authority: String?): Boolean = authority?.substringAfterLast('@') == MediaStore.AUTHORITY
 
 /**
- * The kind of a file of another app, null if it has none that can be shown, does not [open], or if the
- * other app does not answer. [sentType] is what the sender calls it, for a provider that does not know.
+ * The kind of a file of another app, null if it has none that can be shown or does not [open].
+ * [sentType] is what the sender calls it, for a provider that does not know or does not answer.
+ * Opening takes as long as it takes: the file may have to come from a server first.
  */
 internal suspend fun openedKind(
     sentType: String?,
     getType: suspend () -> String?,
     open: suspend () -> Unit,
-    io: CoroutineDispatcher,
+    reads: CoroutineDispatcher,
     onFailure: (Exception) -> Unit,
-): Kind? {
-    // On its own: a call into an app that hangs cannot be cancelled, only be left behind.
-    val answer = CoroutineScope(io).async {
-        val type = try {
-            getType()
-        } catch (e: Exception) {
-            onFailure(e)
-            null
-        }
-        val kind = kindOf(type) ?: kindOf(sentType) ?: return@async null
+): Kind? = try {
+    val type = withTimeoutOrNull(TYPE_MS) {
         try {
-            open()
-            kind
+            reads.leavable(getType)
         } catch (e: Exception) {
+            // Out of time, or nobody waits any more.
+            currentCoroutineContext().ensureActive()
             onFailure(e)
             null
         }
     }
-    return try {
-        withTimeoutOrNull(ANSWER_MS) { answer.await() }
-    } finally {
-        answer.cancel()
-    }
+    val kind = kindOf(type) ?: kindOf(sentType)
+    if (kind != null) reads.leavable(open)
+    kind
+} catch (e: Exception) {
+    currentCoroutineContext().ensureActive()
+    onFailure(e)
+    null
 }
 
 /** What [OpenActivity] shows. */
@@ -248,12 +252,14 @@ class OpenViewModel(
                         val file = resolver.openAssetFileDescriptor(uri, "r", signal)
                         (file ?: throw FileNotFoundException()).close()
                     },
-                    io = Dispatchers.IO,
+                    reads = ForeignReads,
                     // Neither the address nor the message, which can hold the name of the file.
                     onFailure = { Log.w(TAG, "A file cannot be read: ${it.javaClass.simpleName}") },
                 )
-            } finally {
+            } catch (e: CancellationException) {
+                // The user has left or opened another file.
                 signal.cancel()
+                throw e
             }
             opened = if (kind == null) Opened.Failed else Opened.Shown(PageMedia(id, uri, 0, null), kind)
         }
