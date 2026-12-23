@@ -5,4 +5,33 @@
     <string name="access_title">Access to your photos</string>
     <string name="access_text">cleargallery needs access to your photos and videos to show them. They stay on this device: the app has no internet access.</string>
     <string name="access_allow">Allow access</string>
+
+    <string name="tab_timeline">Timeline</string>
+    <string name="tab_folders">Folders</string>
+    <string name="menu">Menu</string>
+    <string name="back">Back</string>
+    <string name="close">Close</string>
+    <string name="about">About the app</string>
+    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. All rights reserved.\n\nThe source code is public to read and review. Any other use of the code requires written permission.\n\ncleargallery contains AndroidX, Kotlin and Telephoto libraries, licensed under the Apache License 2.0.\n\nNo ads, no account, no internet access.</string>
+    <string name="source_code">Source code on GitHub</string>
+    <string name="no_browser">No app can open this link.</string>
+    <string name="today">Today</string>
+    <string name="yesterday">Yesterday</string>
+    <string name="kind_photo">Photo</string>
+    <string name="kind_video">Video</string>
+    <string name="favorite">Favorite</string>
+    <string name="scroller">Fast scroller</string>
+    <string name="next_month">Next month</string>
+    <string name="previous_month">Previous month</string>
+    <string name="loading">Loading</string>
+    <string name="timeline_empty">There are no photos or videos yet.</string>
+    <string name="folders_empty">There are no folders yet.</string>
+    <string name="folder_empty">This folder is empty.</string>
+    <string name="internal_storage">Internal storage</string>
+    <string name="partial_text">You have shared only some of your photos.</string>
+    <string name="partial_more">Allow more</string>
+    <plurals name="items">
+        <item quantity="one">%d item</item>
+        <item quantity="other">%d items</item>
+    </plurals>
 </resources>

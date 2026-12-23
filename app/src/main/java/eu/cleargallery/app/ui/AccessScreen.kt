@@ -95,11 +95,11 @@ internal fun isDialogBlocked(rationaleBefore: Boolean, rationaleAfter: Boolean, 
     !rationaleAfter && (rationaleBefore || elapsedMs < NO_DIALOG_MS)
 
 /** The permissions behind the dialog. The others have no rationale of their own. */
-private fun Activity.showsRationale(): Boolean = accessPermissions()
+internal fun Activity.showsRationale(): Boolean = accessPermissions()
     .filter { it != Manifest.permission.ACCESS_MEDIA_LOCATION }
     .any(::shouldShowRequestPermissionRationale)
 
-private fun Context.openAppSettings() {
+internal fun Context.openAppSettings() {
     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
 }
 

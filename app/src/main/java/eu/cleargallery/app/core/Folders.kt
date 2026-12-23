@@ -9,3 +9,7 @@ fun foldersOf(items: List<MediaItem>): List<Folder> = items
     // Keeps the order of first appearance.
     .groupBy { it.volume to it.relativePath }
     .map { (key, inFolder) -> Folder(key.first, key.second, inFolder) }
+
+/** The last part of the path, null for the top of a volume. */
+fun folderName(relativePath: String): String? =
+    relativePath.trimEnd('/').substringAfterLast('/').ifEmpty { null }
