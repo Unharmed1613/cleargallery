@@ -42,6 +42,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -140,16 +142,17 @@ internal fun NameDialog(
                 tonalElevation = AlertDialogDefaults.TonalElevation,
             ) {
                 val field: @Composable (Modifier) -> Unit = { modifier ->
-                    NameField(label, value, onValueChange, problem, onConfirm, capitalization, suffix, modifier)
+                    // A flat window has no room for the floating label, the error needs it.
+                    NameField(label, !flat, value, onValueChange, problem, onConfirm, capitalization, suffix, modifier)
                 }
                 val buttons: @Composable () -> Unit = {
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                     TextButton(onClick = onConfirm, enabled = canConfirm) { Text(stringResource(confirm)) }
                 }
                 if (flat) {
-                    // Above the keyboard there is room for one row. The label and the button say what it is about.
+                    // Above the keyboard there is room for one row. The button says what it is about.
                     Row(
-                        Modifier.padding(start = 24.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                        Modifier.padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -183,6 +186,7 @@ internal fun isFlat(width: Float, height: Float): Boolean = height < 480 && widt
 @Composable
 private fun NameField(
     label: Int,
+    showLabel: Boolean,
     value: TextFieldValue,
     onValueChange: (TextFieldValue) -> Unit,
     problem: NameProblem?,
@@ -204,18 +208,27 @@ private fun NameField(
         // Nobody has to be told that nothing is typed yet.
         NameProblem.EMPTY, null -> null
     }
+    val labelText = stringResource(label)
     Column(modifier.verticalScroll(rememberScrollState())) {
         OutlinedTextField(
             value = value,
             onValueChange = onValueChange,
-            label = { Text(stringResource(label)) },
+            label = if (showLabel) {
+                { Text(labelText) }
+            } else {
+                null
+            },
             suffix = suffix.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
             isError = text != null,
             supportingText = text?.let { { Text(it) } },
             singleLine = true,
             keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier.fillMaxWidth().focusRequester(focus),
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focus)
+                // Without the label on screen, TalkBack still says what the field is for, as with it.
+                .then(if (showLabel) Modifier else Modifier.semantics { this.text = AnnotatedString(labelText) }),
         )
     }
 }

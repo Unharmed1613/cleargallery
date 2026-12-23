@@ -107,6 +107,23 @@ fun splitName(name: String): FileName {
 /** The file name [item] gets when it is renamed to [base]: it keeps its extension. */
 fun newName(item: MediaItem, base: String): String = base.trim() + splitName(item.name).extension
 
+/**
+ * Names a file called [name] can have for a moment on its way to another one: its own with a mark
+ * behind the base, which stays within the limit for names, so that it is recognised if it is left over.
+ */
+fun temporaryNames(name: String): Sequence<String> {
+    val (base, extension) = splitName(name)
+    return generateSequence(1) { it + 1 }.map { number ->
+        val mark = if (number == 1) "~" else "~$number"
+        var cut = base
+        while (cut.toByteArray().size > MAX_NAME_BYTES - mark.length) {
+            // Not half of a character of two.
+            cut = cut.dropLast(if (cut.last().isLowSurrogate()) 2 else 1)
+        }
+        cut + mark + extension
+    }
+}
+
 /** What is wrong with renaming [item] to [base]. Walks the library, so not for the main thread. */
 fun renameProblem(item: MediaItem, base: String, library: List<MediaItem>): NameProblem? {
     nameProblem(base)?.let { return it }

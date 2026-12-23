@@ -165,6 +165,120 @@ class ChangeActionsTest {
         assertNull(result)
     }
 
+    /**
+     * One file in a folder with the files [others], as Android treats it: a new name that differs only
+     * in case is reported as made but is not, and a taken one gets a number.
+     */
+    private class OneFile(var name: String = "strand.jpg", private val others: Set<String> = emptySet()) {
+        val updates = mutableListOf<String>()
+        val failures = mutableListOf<Exception>()
+
+        /** Set to let an update fail: false as Android's answer, or by throwing. */
+        var refuses: (String) -> Boolean = { false }
+
+        fun update(new: String): Boolean {
+            updates += new
+            if (refuses(new)) return false
+            if (!new.equals(name, ignoreCase = true)) {
+                val taken = others.any { it.equals(new, ignoreCase = true) }
+                name = if (taken) new.replace(".", " (1).") else new
+            }
+            return true
+        }
+
+        fun change(to: String, folder: FolderKey? = null): Boolean {
+            val item = item(1, 1000, name = name)
+            return makeChange(
+                change = Change(item, folder ?: item.folder, to),
+                update = ::update,
+                nameNow = { name },
+                isFree = { free -> others.none { it.equals(free, ignoreCase = true) } },
+                onFailure = { failures += it },
+            )
+        }
+    }
+
+    @Test fun aNewNameThatDiffersOnlyInCaseGoesOverAnotherName() {
+        val file = OneFile()
+        assertEquals(true, file.change("STRAND.jpg"))
+        assertEquals("STRAND.jpg", file.name)
+        assertEquals(listOf("strand~.jpg", "STRAND.jpg"), file.updates)
+    }
+
+    @Test fun anyOtherChangeTakesOneStep() {
+        val renamed = OneFile()
+        assertEquals(true, renamed.change("meer.jpg"))
+        assertEquals(listOf("meer.jpg"), renamed.updates)
+        // A move brings the name into another folder, where the case counts from the start.
+        val moved = OneFile()
+        moved.change("STRAND.jpg", folder = album)
+        assertEquals(listOf("STRAND.jpg"), moved.updates)
+    }
+
+    @Test fun theNameOnTheWayIsOneThatIsFree() {
+        val file = OneFile(others = setOf("Strand~.jpg", "strand~2.jpg"))
+        assertEquals(true, file.change("Strand.jpg"))
+        assertEquals(listOf("strand~3.jpg", "Strand.jpg"), file.updates)
+        assertEquals("Strand.jpg", file.name)
+    }
+
+    @Test fun ifTheFirstStepFailsNothingElseIsTried() {
+        val file = OneFile().apply { refuses = { true } }
+        assertEquals(false, file.change("STRAND.jpg"))
+        assertEquals(listOf("strand~.jpg"), file.updates)
+    }
+
+    @Test fun ifTheSecondStepFailsTheOldNameComesBack() {
+        for (failure in listOf<() -> Boolean>({ true }, { throw IllegalStateException() })) {
+            val file = OneFile().apply { refuses = { it == "STRAND.jpg" && failure() } }
+            assertEquals(false, file.change("STRAND.jpg"))
+            assertEquals("strand.jpg", file.name)
+        }
+    }
+
+    @Test fun ifTheOldNameCannotComeBackTheFileKeepsTheOneOnTheWay() {
+        for (failure in listOf<() -> Boolean>({ true }, { throw IllegalStateException() })) {
+            val file = OneFile().apply { refuses = { it != "strand~.jpg" && failure() } }
+            assertEquals(false, file.change("STRAND.jpg"))
+            assertEquals("strand~.jpg", file.name)
+        }
+    }
+
+    @Test fun aNameThatIsThereAfterAllCountsAsDone() {
+        val file = OneFile()
+        val item = item(1, 1000, name = "strand.jpg")
+        val done = makeChange(
+            change = Change(item, item.folder, "STRAND.jpg"),
+            update = { new -> file.update(new).also { if (new == "STRAND.jpg") throw IllegalStateException() } },
+            nameNow = { file.name },
+            isFree = { true },
+            onFailure = {},
+        )
+        assertEquals(true, done)
+        assertEquals("STRAND.jpg", file.name)
+    }
+
+    @Test fun cancellingBetweenTheTwoStepsDoesNotSeparateThem() = runTest {
+        val file = OneFile()
+        val job = Job()
+        var result: ChangeResult? = null
+        val item = item(1, 1000, name = "strand.jpg")
+        launch(job) {
+            result = changeInBatches(
+                listOf(Change(item, item.folder, "STRAND.jpg")),
+                holds = { true },
+                onFailure = {},
+                mayWrite = { true },
+                ask = { true },
+                apply = { change ->
+                    makeChange(change, { job.cancel(); file.update(it) }, { file.name }, { true }, onFailure = {})
+                },
+            )
+        }.join()
+        assertEquals("STRAND.jpg", file.name)
+        assertEquals(1, result?.done?.size)
+    }
+
     @Test fun undoingGoesBackToTheFolderAndTheName() {
         val item = item(1, 1000, name = "a.jpg")
         val change = Change(item, album, "b.jpg")

@@ -13,6 +13,9 @@ import eu.cleargallery.app.core.Change
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.batches
+import eu.cleargallery.app.core.folder
+import eu.cleargallery.app.core.isSameAs
+import eu.cleargallery.app.core.temporaryNames
 import eu.cleargallery.app.data.CopyResult
 import eu.cleargallery.app.data.CopyWriter
 import eu.cleargallery.app.data.uri
@@ -108,6 +111,43 @@ internal suspend fun changeInBatches(
 }
 
 /**
+ * Makes [change] and tells whether it worked. [update] asks Android for the folder of the change and
+ * the name it is given.
+ *
+ * Android reports a new name that differs from the old one only in case as made, but keeps the old one.
+ * So that goes over a name that [isFree] in the folder. If the wanted name is not there afterwards, as
+ * [nameNow] tells, the old one comes back, and should that fail too, the file keeps the one in between.
+ * Nothing here can be cancelled, so the two steps stay together.
+ */
+internal fun makeChange(
+    change: Change,
+    update: (name: String) -> Boolean,
+    nameNow: () -> String?,
+    isFree: (name: String) -> Boolean,
+    onFailure: (Exception) -> Unit = { Log.w(TAG, "Renaming in two steps failed", it) },
+): Boolean {
+    val (item, to, wanted) = change
+    val onlyCase = item.folder isSameAs to && wanted != item.name && wanted.equals(item.name, ignoreCase = true)
+    if (!onlyCase) return update(wanted)
+
+    fun tried(step: () -> Boolean): Boolean = try {
+        step()
+    } catch (e: Exception) {
+        onFailure(e)
+        false
+    }
+
+    // A hundred taken ones in a row do not happen by chance.
+    val temporary = temporaryNames(item.name).take(100).firstOrNull(isFree) ?: return false
+    if (!update(temporary)) return false
+    tried { update(wanted) }
+    // Android's answer says nothing here, so the name is looked at.
+    if (tried { nameNow() == wanted }) return true
+    tried { update(item.name) }
+    return false
+}
+
+/**
  * Runs [block] in [context]. Other than with withContext, a caller that was cancelled meanwhile still
  * gets what [block] has returned.
  */
@@ -183,12 +223,38 @@ class ChangeRequests(
     private suspend fun ask(items: List<MediaItem>): Boolean =
         trash.confirm(MediaStore.createWriteRequest(context.contentResolver, items.map { it.uri() }))
 
+    private fun apply(change: Change): Boolean = makeChange(
+        change = change,
+        update = { name -> update(change.item, change.to, name) },
+        nameNow = { nameOf(change.item) },
+        isFree = { name -> isFree(change.to, name) },
+    )
+
     /** If the name is taken there, Android adds a number to it and overwrites nothing. */
-    private fun apply(change: Change): Boolean {
+    private fun update(item: MediaItem, to: FolderKey, name: String): Boolean {
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.RELATIVE_PATH, change.to.relativePath)
-            put(MediaStore.MediaColumns.DISPLAY_NAME, change.name)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, to.relativePath)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
         }
-        return context.contentResolver.update(change.item.uri(), values, null) == 1
+        return context.contentResolver.update(item.uri(), values, null) == 1
+    }
+
+    private fun nameOf(item: MediaItem): String? = context.contentResolver
+        .query(item.uri(), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /** Whether the app sees no file of this name in [folder]. Android does not tell names apart by case. */
+    private fun isFree(folder: FolderKey, name: String): Boolean {
+        val files = context.contentResolver.query(
+            MediaStore.Files.getContentUri(folder.volume),
+            arrayOf(MediaStore.MediaColumns.DISPLAY_NAME),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ?",
+            arrayOf(folder.relativePath),
+            null,
+        )
+        return checkNotNull(files) { "No cursor from MediaStore" }.use { cursor ->
+            val rows = generateSequence { cursor.takeIf { it.moveToNext() } }
+            rows.none { name.equals(it.getString(0), ignoreCase = true) }
+        }
     }
 }

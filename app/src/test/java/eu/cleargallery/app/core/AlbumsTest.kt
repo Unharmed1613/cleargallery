@@ -179,6 +179,14 @@ class AlbumsTest {
         assertEquals(NameProblem.INVALID, renameProblem(first, ".x", listOf(first, dotted)))
     }
 
+    @Test fun theNameOnTheWayKeepsExtensionAndLimit() {
+        assertEquals("IMG_1~.jpg", temporaryNames("IMG_1.jpg").first())
+        assertEquals("IMG_1~2.jpg", temporaryNames("IMG_1.jpg").elementAt(1))
+        // 200 bytes of base already: the mark takes the room of whole characters.
+        assertEquals("ä".repeat(99) + "~.jpg", temporaryNames("ä".repeat(100) + ".jpg").first())
+        assertEquals("a" + "🌞".repeat(49) + "~.jpg", temporaryNames("a" + "🌞".repeat(50) + ".jpg").first())
+    }
+
     @Test fun aRenamedItemGetsTheTrimmedNameAndKeepsItsExtension() {
         assertEquals("Strand.jpg", newName(first, "  Strand "))
         assertEquals("a.b.jpg", newName(first, "a.b"))
