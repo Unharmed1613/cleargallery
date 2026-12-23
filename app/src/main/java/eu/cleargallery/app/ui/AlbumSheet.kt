@@ -77,6 +77,7 @@ private val MoveLimit.reason get() = when (this) {
 fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
     val open by model.albums.choice.collectAsStateWithLifecycle()
     val choice = open ?: return
+    val hidden by model.hidden.collectAsStateWithLifecycle()
     val colors = LocalClearColors.current
     var wanted by rememberSaveable { mutableStateOf(Placement.MOVE) }
     val placement = if (choice.limit == null) wanted else Placement.COPY
@@ -111,7 +112,7 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
                 }
                 item { NewAlbumRow { naming = true } }
                 items(choice.targetsFor(placement), key = { "${it.volume}:${it.relativePath}" }) { folder ->
-                    FolderRow(folder, choice.cardNames[folder.volume]) {
+                    FolderRow(folder, choice.cardNames[folder.volume], folder.key in hidden.orEmpty()) {
                         model.albums.placeIn(folder.key, placement, access)
                     }
                 }
@@ -163,7 +164,7 @@ private fun NewAlbumRow(onClick: () -> Unit) {
 }
 
 @Composable
-private fun FolderRow(folder: Folder, card: String?, onClick: () -> Unit) {
+private fun FolderRow(folder: Folder, card: String?, hidden: Boolean, onClick: () -> Unit) {
     val colors = LocalClearColors.current
     val title = folderTitle(folder.relativePath, card)
     val bitmap = thumbnail(folder.items.first(), with(LocalDensity.current) { PICTURE.roundToPx() })
@@ -185,8 +186,10 @@ private fun FolderRow(folder: Folder, card: String?, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
         )
         val count = pluralStringResource(R.plurals.items, folder.items.size, folder.items.size)
+        // What goes to a hidden folder leaves the timeline.
+        val note = if (hidden) stringResource(R.string.folder_hidden) else null
         Text(
-            listOfNotNull(count, title.card).joinToString(" · "),
+            listOfNotNull(count, title.card, note).joinToString(" · "),
             color = colors.body,
             style = MaterialTheme.typography.bodySmall,
         )
