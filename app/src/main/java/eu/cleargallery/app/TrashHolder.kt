@@ -6,12 +6,9 @@ import eu.cleargallery.app.core.key
 import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.TrashResult
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,46 +23,32 @@ data class TrashMessage(
     val done: Int,
     val failed: Int,
     val unchecked: Int,
-    val undo: Boolean,
+    override val undo: Boolean,
     val stale: Boolean = false,
-)
+) : Message
 
 private val STALE = TrashResult(emptyList(), declined = false, stale = true)
 
 /**
- * Moving to the trash and back as the user sees it: the one-time offer of the media management
- * access, the message and its undo. All of it runs on the thread of [scope], the main thread.
+ * Moving to the trash and back as the user sees it: past [gate], with a message of [messenger] and
+ * its undo. All of it runs on the thread of [scope], the main thread.
  *
- * [canOffer] is false where Android has no such access, [say] shows a message and returns whether
- * the user asked to undo, [removed] is told at once what has been moved to the trash and the library
- * version it was read under, [changed] is called when the library is to be read again. [worker] is
- * for what takes too long for the main thread.
+ * [removed] is told at once what has been moved to the trash and the library version it was read
+ * under, [changed] is called when the library is to be read again. [worker] is for what takes too
+ * long for the main thread.
  */
 class TrashHolder(
     private val scope: CoroutineScope,
-    private val canOffer: Boolean,
-    private val offered: suspend () -> Boolean,
-    private val setOffered: suspend () -> Unit,
-    private val say: suspend (TrashMessage) -> Boolean,
+    private val messenger: Messenger,
+    private val gate: MediaAccessGate,
     private val deselect: suspend (List<MediaItem>) -> Unit,
     private val clearSelection: () -> Unit,
     private val removed: suspend (List<MediaItem>, String?) -> Unit,
     private val changed: () -> Unit,
     private val worker: CoroutineContext = Dispatchers.Default,
 ) {
-    private val _offer = MutableStateFlow<CompletableDeferred<Boolean?>?>(null)
-
-    /**
-     * The open offer: true to open Android's page, false to delete right away, null to leave
-     * everything as it is.
-     */
-    val offer: StateFlow<CompletableDeferred<Boolean?>?> = _offer
-
     /** MediaStore's version as last read. With another one, a number can stand for another file. */
     private var version: String? = null
-
-    private var message: Job? = null
-    private var messageUndoes = false
 
     /** A tap on Delete that is not done with yet. [items] is what it asks for, once its turn has come. */
     private class Deletion(val version: String?) {
@@ -78,6 +61,7 @@ class TrashHolder(
     private val deleting = Mutex()
     private var restoring: Job? = null
 
+    /** The library has the version [now]. A new one ends whatever the shared message and offer still hold open. */
     fun onLibrary(now: String?) {
         if (now == null) return
         val before = version
@@ -85,8 +69,8 @@ class TrashHolder(
         if (before == null || before == now) return
         clearSelection()
         // Takes the undo with it. Other messages stay, also the one about this change.
-        if (messageUndoes) message?.cancel()
-        _offer.value?.complete(null)
+        messenger.dropUndo()
+        gate.close()
     }
 
     /**
@@ -131,7 +115,7 @@ class TrashHolder(
         val current = holds(version, access)
         // All gone meanwhile: the grid only has to catch up.
         if (current && items.isEmpty()) return changed()
-        if (current && !offerAccess(access)) {
+        if (current && !gate.pass(access)) {
             // A new version closes the offer too, and that is not the user's choice.
             if (!holds(version, access)) after(STALE, false, items.size, version, access)
             return
@@ -170,31 +154,7 @@ class TrashHolder(
     /** Says that the library has changed, for a tap that could not be followed because of it. */
     fun libraryChanged() {
         changed()
-        tell(TrashMessage(restoring = false, done = 0, failed = 0, unchecked = 0, undo = false, stale = true))
-    }
-
-    /** Shows [next] in place of the message before and runs [onUndo] if the user asks for it. */
-    private fun tell(next: TrashMessage, onUndo: () -> Unit = {}) {
-        message?.cancel()
-        messageUndoes = next.undo
-        message = scope.launch {
-            if (say(next) && next.undo) onUndo()
-        }
-    }
-
-    /** False if the user turned away, which leaves everything where it is. */
-    private suspend fun offerAccess(access: TrashAccess): Boolean {
-        if (!canOffer || access.managesMedia() || offered()) return true
-        setOffered()
-        val answer = CompletableDeferred<Boolean?>()
-        _offer.value = answer
-        val allow = try {
-            answer.await()
-        } finally {
-            _offer.value = null
-        }
-        if (allow == true) access.openMediaAccessSettings()
-        return allow != null
+        messenger.tell(TrashMessage(restoring = false, done = 0, failed = 0, unchecked = 0, undo = false, stale = true))
     }
 
     /** Says what has happened, as far as Android has confirmed it. */
@@ -220,6 +180,6 @@ class TrashHolder(
         if (told == 0 && failed == 0 && result.unchecked == 0 && !result.stale) return
         val undo = !restoring && done.isNotEmpty() && holds(version, access)
         val next = TrashMessage(restoring, done.size, failed, result.unchecked, undo, result.stale)
-        tell(next) { scope.launch { bringBack(done, done.size, version, access) } }
+        messenger.tell(next) { scope.launch { bringBack(done, done.size, version, access) } }
     }
 }

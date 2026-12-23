@@ -66,21 +66,22 @@ class TrashHolderTest {
 
         /** What was removed when the library was to be read again. */
         val removedBefore = mutableListOf<Int>()
+        private val messenger = Messenger(scope.backgroundScope) { message ->
+            message as TrashMessage
+            said += message
+            val tap = CompletableDeferred<Boolean>().also { taps += it }
+            try {
+                tap.await()
+            } catch (e: CancellationException) {
+                dismissed += message
+                throw e
+            }
+        }
+        val gate = MediaAccessGate(canOffer, offered = { offered }, setOffered = { offered = true })
         val holder = TrashHolder(
             scope = scope.backgroundScope,
-            canOffer = canOffer,
-            offered = { offered },
-            setOffered = { offered = true },
-            say = { message ->
-                said += message
-                val tap = CompletableDeferred<Boolean>().also { taps += it }
-                try {
-                    tap.await()
-                } catch (e: CancellationException) {
-                    dismissed += message
-                    throw e
-                }
-            },
+            messenger = messenger,
+            gate = gate,
             deselect = { items -> deselected += items.map { it.id } },
             clearSelection = { cleared++ },
             removed = { items, version -> removed += items.map { it.id } to version },
@@ -94,7 +95,7 @@ class TrashHolderTest {
         /** A tap on Delete with items that were read under version "a". */
         fun delete(items: List<MediaItem>, access: Access) = holder.delete({ items }, "a", access)
 
-        fun answer(allow: Boolean?) = checkNotNull(holder.offer.value) { "No offer" }.complete(allow)
+        fun answer(allow: Boolean?) = checkNotNull(gate.offer.value) { "No offer" }.complete(allow)
     }
 
     private fun test(run: suspend TestScope.() -> Unit) = runTest(UnconfinedTestDispatcher()) { run() }
@@ -106,7 +107,7 @@ class TrashHolderTest {
         assertEquals(emptyList<Any>(), access.asked)
         screen.answer(false)
         screen.delete(two, access)
-        assertNull(screen.holder.offer.value)
+        assertNull(screen.gate.offer.value)
         assertEquals(2, access.asked.size)
     }
 
@@ -135,14 +136,14 @@ class TrashHolderTest {
         screen.answer(null)
         assertEquals(emptyList<Any>(), access.asked)
         assertEquals(emptyList<TrashMessage>(), screen.said)
-        assertNull(screen.holder.offer.value)
+        assertNull(screen.gate.offer.value)
     }
 
     @Test fun thereIsNoOfferOnAndroid11() = test {
         val screen = Screen(this, canOffer = false)
         val access = Access()
         screen.delete(two, access)
-        assertNull(screen.holder.offer.value)
+        assertNull(screen.gate.offer.value)
         assertEquals(1, access.asked.size)
     }
 
@@ -150,7 +151,7 @@ class TrashHolderTest {
         val screen = Screen(this)
         val access = Access().apply { manages = true }
         screen.delete(two, access)
-        assertNull(screen.holder.offer.value)
+        assertNull(screen.gate.offer.value)
         assertEquals(1, access.asked.size)
     }
 
@@ -286,7 +287,7 @@ class TrashHolderTest {
         screen.delete(two, access)
         access.version = "b"
         screen.holder.onLibrary("b")
-        assertNull(screen.holder.offer.value)
+        assertNull(screen.gate.offer.value)
         assertEquals(emptyList<Any>(), access.asked)
         assertEquals(stale, screen.said.single())
     }
@@ -296,7 +297,7 @@ class TrashHolderTest {
             val screen = Screen(this)
             val access = Access().apply { version = live }
             screen.delete(two, access)
-            assertNull(screen.holder.offer.value)
+            assertNull(screen.gate.offer.value)
             assertEquals(emptyList<Any>(), access.asked)
             assertEquals(stale, screen.said.single())
             assertEquals(1, screen.changed)

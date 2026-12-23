@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Resources
 import android.os.Build
 import android.os.storage.StorageManager
 import android.util.Log
@@ -392,13 +393,19 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
 
     private val hints = Hints(application)
 
-    private val trasher = TrashHolder(
-        scope = viewModelScope,
+    private val messenger = Messenger(viewModelScope, ::say)
+
+    private val gate = MediaAccessGate(
         // Android 11 has no media management access.
         canOffer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
         offered = hints::mediaAccessOffered,
         setOffered = hints::setMediaAccessOffered,
-        say = ::say,
+    )
+
+    private val trasher = TrashHolder(
+        scope = viewModelScope,
+        messenger = messenger,
+        gate = gate,
         deselect = ::deselect,
         clearSelection = ::clearSelection,
         removed = { items, version ->
@@ -416,8 +423,8 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         viewModelScope.launch { media.items.collect { trasher.onLibrary(it?.version) } }
     }
 
-    /** The open offer of the media management access, see [TrashHolder.offer]. */
-    val mediaOffer get() = trasher.offer
+    /** The open offer of the media management access, see [MediaAccessGate.offer]. */
+    val mediaOffer get() = gate.offer
 
     fun deleteSelection(access: TrashAccess) {
         val picked = picked
@@ -443,8 +450,19 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         deselectMoved(items, { selection }, { select(it, picked.version) })
 
     /** Shows [message] and returns whether the user asked to undo. */
-    private suspend fun say(message: TrashMessage): Boolean {
+    private suspend fun say(message: Message): Boolean {
         val resources = getApplication<Application>().resources
+        val answer = snackbar.showSnackbar(
+            when (message) {
+                is TrashMessage -> textOf(message, resources)
+            },
+            actionLabel = if (message.undo) resources.getString(R.string.undo) else null,
+            duration = SnackbarDuration.Long,
+        )
+        return answer == SnackbarResult.ActionPerformed
+    }
+
+    private fun textOf(message: TrashMessage, resources: Resources): String {
         fun text(plural: Int, count: Int) =
             if (count > 0) resources.getQuantityString(plural, count, count) else null
         val parts = listOfNotNull(
@@ -453,12 +471,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             text(R.plurals.unchecked, message.unchecked),
             if (message.stale) resources.getString(R.string.library_changed) else null,
         )
-        val answer = snackbar.showSnackbar(
-            parts.joinToString("\n"),
-            actionLabel = if (message.undo) resources.getString(R.string.undo) else null,
-            duration = SnackbarDuration.Long,
-        )
-        return answer == SnackbarResult.ActionPerformed
+        return parts.joinToString("\n")
     }
 
     val trashOpen: StateFlow<Boolean> = saved.getStateFlow(TRASH, false)

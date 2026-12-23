@@ -137,14 +137,9 @@ internal suspend fun moveInBatches(
     return TrashResult(done, declined = false, failed, unchecked, already = already)
 }
 
-/** What moving to the trash needs from Android. */
-interface TrashAccess {
-    suspend fun setTrashed(items: List<MediaItem>, trashed: Boolean, holds: suspend () -> Boolean = { true }): TrashResult
-
-    /** MediaStore's version at this moment, null if it cannot be read. */
-    suspend fun libraryVersion(): String?
-
-    /** Whether Android moves to the trash without asking. */
+/** The media management access, with which Android no longer asks before each change. */
+interface MediaAccess {
+    /** Whether Android changes items without asking. */
     fun managesMedia(): Boolean
 
     /**
@@ -154,11 +149,19 @@ interface TrashAccess {
     suspend fun openMediaAccessSettings(): Boolean
 }
 
+/** What moving to the trash needs from Android. */
+interface TrashAccess : MediaAccess {
+    suspend fun setTrashed(items: List<MediaItem>, trashed: Boolean, holds: suspend () -> Boolean = { true }): TrashResult
+
+    /** MediaStore's version at this moment, null if it cannot be read. */
+    suspend fun libraryVersion(): String?
+}
+
 private const val TAG = "TrashRequests"
 
 /** What is waiting for another screen. It outlives the activity when the phone is turned. */
 internal class PendingRequests : ViewModel() {
-    var trashLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
+    var requestLauncher: ActivityResultLauncher<IntentSenderRequest>? = null
     var settingsLauncher: ActivityResultLauncher<Intent>? = null
     var answer: CompletableDeferred<ActivityResult>? = null
 
@@ -175,8 +178,8 @@ internal class PendingRequests : ViewModel() {
 }
 
 /**
- * Asks Android to move items to its trash or back, which is the only way this app changes the
- * library. Create it in onCreate, so that a result finds its way back after a rotation.
+ * Asks Android to move items to its trash or back. Create it in onCreate, so that a result finds its
+ * way back after a rotation.
  *
  * If the process ends while Android's screen is in front, Android still does what the user chose
  * there, the further batches are not asked for and nothing is reported.
@@ -186,18 +189,18 @@ class TrashRequests(activity: ComponentActivity) : TrashAccess {
     private val pending = ViewModelProvider(activity)[PendingRequests::class.java]
 
     init {
-        val trash = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+        val request = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
             pending.answer?.complete(it)
         }
         val settings = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             pending.answer?.complete(it)
         }
-        pending.trashLauncher = trash
+        pending.requestLauncher = request
         pending.settingsLauncher = settings
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
-                if (pending.trashLauncher === trash) {
-                    pending.trashLauncher = null
+                if (pending.requestLauncher === request) {
+                    pending.requestLauncher = null
                     pending.settingsLauncher = null
                 }
             }
@@ -212,15 +215,21 @@ class TrashRequests(activity: ComponentActivity) : TrashAccess {
     ): TrashResult = pending.one.withLock {
         withContext(Dispatchers.Default) {
             moveInBatches(items, trashed, holds = holds, inState = ::inState) { batch ->
-                val request: PendingIntent =
-                    MediaStore.createTrashRequest(context.contentResolver, batch.map { it.uri() }, trashed)
-                val result = withContext(Dispatchers.Main.immediate) {
-                    val launcher = checkNotNull(pending.trashLauncher) { "No activity" }
-                    pending.await { launcher.launch(IntentSenderRequest.Builder(request.intentSender).build()) }
-                }
-                result.resultCode == Activity.RESULT_OK
+                confirm(MediaStore.createTrashRequest(context.contentResolver, batch.map { it.uri() }, trashed))
             }
         }
+    }
+
+    /**
+     * Puts [request] to the user, unless Android goes without, and tells whether they agreed. The
+     * caller holds [PendingRequests.one].
+     */
+    internal suspend fun confirm(request: PendingIntent): Boolean {
+        val result = withContext(Dispatchers.Main.immediate) {
+            val launcher = checkNotNull(pending.requestLauncher) { "No activity" }
+            pending.await { launcher.launch(IntentSenderRequest.Builder(request.intentSender).build()) }
+        }
+        return result.resultCode == Activity.RESULT_OK
     }
 
     /** Which of [items] MediaStore has, either in the trash or outside it. */
