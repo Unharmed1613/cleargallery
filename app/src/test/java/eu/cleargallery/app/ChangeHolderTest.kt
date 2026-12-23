@@ -12,6 +12,7 @@ import eu.cleargallery.app.data.copyInOrder
 import eu.cleargallery.app.ui.ChangeAccess
 import eu.cleargallery.app.ui.ChangeResult
 import eu.cleargallery.app.ui.changeInBatches
+import eu.cleargallery.app.ui.columnsOf
 import java.io.IOException
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -48,6 +49,23 @@ class ChangeHolderTest {
         var agrees = true
         var apply: (Change) -> Boolean = { true }
 
+        /** Where the files are that have been changed. A number is added to a name that is [taken]. */
+        val files = mutableMapOf<Long, MediaItem>()
+        var taken: String? = null
+
+        /** Changes [files] as Android does: what is not written stays. */
+        fun keepFiles() {
+            apply = { change ->
+                val file = files[change.item.id] ?: change.item
+                val columns = columnsOf(change)
+                val path = columns["relative_path"] ?: file.relativePath
+                val name = columns["_display_name"] ?: file.name
+                val collides = name == taken && path != file.relativePath
+                files[file.id] = file.copy(relativePath = path, name = if (collides) name.replace(".", " (1).") else name)
+                true
+            }
+        }
+
         /** The items of each call and the folder they were to be copied to. */
         val copies = mutableListOf<Pair<List<MediaItem>, FolderKey>>()
         var free: Long? = null
@@ -73,6 +91,7 @@ class ChangeHolderTest {
                     waiting?.await()
                     agrees
                 },
+                current = { files[it.id] ?: it },
                 apply = { apply(it) },
             )
         }
@@ -104,7 +123,7 @@ class ChangeHolderTest {
 
         /** What the clock shows. */
         var now = 0L
-        private val messenger = Messenger(scope.backgroundScope) { message ->
+        val messenger = Messenger(scope.backgroundScope) { message ->
             said += message
             val tap = CompletableDeferred<Boolean>().also { taps += it }
             try {
@@ -150,7 +169,7 @@ class ChangeHolderTest {
         val screen = Screen(this)
         val access = Access()
         screen.move(two, access)
-        assertEquals(two.map { Change(it, album, it.name) }, access.asked.single())
+        assertEquals(two.map { Change(it, to = album) }, access.asked.single())
         assertEquals(listOf<Message>(moved(2)), screen.said)
         assertEquals(listOf(listOf(1L, 2L)), screen.deselected)
         assertEquals(1, screen.changed)
@@ -162,7 +181,7 @@ class ChangeHolderTest {
         val access = Access()
         screen.move(two, access)
         screen.taps.single().complete(true)
-        assertEquals(two.map { Change(it, album, it.name).undone() }, access.asked.last())
+        assertEquals(two.map { Change(it, to = album).undone() }, access.asked.last())
         assertEquals(1, screen.said.size)
         assertEquals(2, screen.changed)
     }
@@ -512,7 +531,7 @@ class ChangeHolderTest {
         val screen = Screen(this)
         val access = Access()
         screen.rename(listOf(photo), " Strand ", access)
-        assertEquals(listOf(Change(photo, photo.folder, "Strand.jpg")), access.asked.single())
+        assertEquals(listOf(Change(photo, name = "Strand.jpg")), access.asked.single())
         assertEquals(emptyList<Message>(), screen.said)
         assertEquals(1, screen.changed)
         assertNull(screen.holder.progress.value)
@@ -576,5 +595,62 @@ class ChangeHolderTest {
         screen.trash.onLibrary("b")
         assertEquals(emptyList<Any>(), access.asked)
         assertEquals(listOf<Message>(staleRename), screen.said)
+    }
+
+    @Test fun aRenameAfterAMoveTakesTheUndoAway() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.move(listOf(photo), access)
+        screen.rename(listOf(photo.copy(relativePath = album.relativePath)), "Strand", access)
+        assertEquals(listOf<Message>(moved(1)), screen.dismissed)
+        screen.taps.single().complete(true)
+        assertEquals(2, access.asked.size)
+    }
+
+    @Test fun aRenameThatChangedNothingLeavesTheUndo() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.move(listOf(photo), access)
+        access.agrees = false
+        screen.rename(listOf(photo), "Strand", access)
+        assertEquals(emptyList<Message>(), screen.dismissed)
+    }
+
+    @Test fun aRenameLeavesTheUndoOfADeletion() = test {
+        val screen = Screen(this)
+        screen.messenger.tell(TrashMessage(restoring = false, done = 1, failed = 0, unchecked = 0, undo = true))
+        screen.rename(listOf(photo), "Strand", Access())
+        assertEquals(emptyList<Message>(), screen.dismissed)
+    }
+
+    private fun Access.placeOf(item: MediaItem) = files.getValue(item.id).let { it.relativePath to it.name }
+
+    @Test fun aMoveOfAnOutdatedItemKeepsItsNewNameAlsoAfterTheUndo() = test {
+        val screen = Screen(this)
+        val access = Access().apply { keepFiles() }
+        screen.rename(listOf(photo), "Strand", access)
+        // The list has not been read again, so the item still has its old name.
+        screen.move(listOf(photo), access)
+        assertEquals(album.relativePath to "Strand.jpg", access.placeOf(photo))
+        screen.taps.single().complete(true)
+        assertEquals(photo.relativePath to "Strand.jpg", access.placeOf(photo))
+    }
+
+    @Test fun aRenameOfAnOutdatedItemKeepsItsNewFolder() = test {
+        val screen = Screen(this)
+        val access = Access().apply { keepFiles() }
+        screen.move(listOf(photo), access)
+        screen.rename(listOf(photo), "Strand", access)
+        assertEquals(album.relativePath to "Strand.jpg", access.placeOf(photo))
+    }
+
+    @Test fun undoTakesTheNumberOffTheNameAgain() = test {
+        val screen = Screen(this)
+        val access = Access().apply { keepFiles(); taken = photo.name }
+        screen.move(listOf(photo), access)
+        assertEquals(album.relativePath to "IMG_1 (1).jpg", access.placeOf(photo))
+        access.taken = null
+        screen.taps.single().complete(true)
+        assertEquals(photo.relativePath to photo.name, access.placeOf(photo))
     }
 }

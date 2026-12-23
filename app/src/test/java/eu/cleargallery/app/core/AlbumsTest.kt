@@ -42,7 +42,7 @@ class AlbumsTest {
 
     @Test fun anItemCanOnlyGoBackWhereItsKindMayGo() {
         fun back(path: String, kind: Kind) =
-            Change(item(1, 1_000, relativePath = path, kind = kind), FolderKey(CARD, "Pictures/A/"), "1.jpg").canBeUndone
+            Change(item(1, 1_000, relativePath = path, kind = kind), FolderKey(CARD, "Pictures/A/")).canBeUndone
 
         for (path in listOf("DCIM/Camera/", "Pictures/", "pictures/A/")) for (kind in Kind.entries) assertTrue(back(path, kind))
         assertTrue(back("Movies/X/", Kind.VIDEO))

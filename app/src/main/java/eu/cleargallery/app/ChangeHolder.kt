@@ -99,8 +99,8 @@ class ChangeHolder(
 
     /**
      * Renames to [base] the item [pick] returns, one read under the library version [version]. It keeps
-     * its folder and extension. Only a failure is said, and there is no undo. Ignored while another
-     * move, copy or rename is running.
+     * its folder and extension. Only a failure is said, and there is no undo; the one of an earlier move
+     * is taken away. Ignored while another move, copy or rename is running.
      */
     fun rename(pick: suspend () -> List<MediaItem>, base: String, version: String?, access: ChangeAccess) =
         place { renameNow(pick().firstOrNull(), base, version, access) }
@@ -117,7 +117,7 @@ class ChangeHolder(
         // All gone meanwhile: the grid only has to catch up.
         if (items.isEmpty()) return changed()
         val changes = withContext(worker) {
-            items.filterNot { it.folder isSameAs to }.map { Change(it, to, it.name) }
+            items.filterNot { it.folder isSameAs to }.map { Change(it, to = to) }
         }
         if (changes.isEmpty()) return
         if (!gate.pass(access)) {
@@ -141,7 +141,9 @@ class ChangeHolder(
             if (!holds(version, access)) after(ChangeKind.RENAMED, stale, count = 1, album = null, version, access)
             return
         }
-        val result = change(ChangeKind.RENAMED, listOf(Change(item, item.folder, name)), version, access)
+        val result = change(ChangeKind.RENAMED, listOf(Change(item, name = name)), version, access)
+        // It would bring the old name back as well.
+        if (result.done.isNotEmpty()) messenger.dropUndo { it is ChangeMessage }
         after(ChangeKind.RENAMED, result, count = 1, album = null, version, access)
     }
 

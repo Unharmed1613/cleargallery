@@ -21,7 +21,7 @@ import org.junit.Test
 class ChangeActionsTest {
     private val album = FolderKey("external_primary", "Pictures/Urlaub/")
 
-    private fun changes(count: Int) = (1L..count).map { Change(item(it, it), album, "$it.jpg") }
+    private fun changes(count: Int) = (1L..count).map { Change(item(it, it), to = album) }
 
     /** Android as the changes meet it, and what it was asked for. */
     private class Android {
@@ -46,6 +46,7 @@ class ChangeActionsTest {
                 asked += items.map { it.id }
                 answer(asked.lastIndex)
             },
+            current = { it },
             apply = { change ->
                 apply(change.item.id).also { if (it) applied += change.item.id }
             },
@@ -170,14 +171,17 @@ class ChangeActionsTest {
      * in case is reported as made but is not, and a taken one gets a number.
      */
     private class OneFile(var name: String = "strand.jpg", private val others: Set<String> = emptySet()) {
-        val updates = mutableListOf<String>()
+        val updates = mutableListOf<String?>()
+        val written = mutableListOf<Set<String>>()
         val failures = mutableListOf<Exception>()
 
         /** Set to let an update fail: false as Android's answer, or by throwing. */
         var refuses: (String) -> Boolean = { false }
 
-        fun update(new: String): Boolean {
-            updates += new
+        fun update(change: Change): Boolean {
+            updates += change.name
+            written += columnsOf(change).keys
+            val new = change.name ?: name
             if (refuses(new)) return false
             if (!new.equals(name, ignoreCase = true)) {
                 val taken = others.any { it.equals(new, ignoreCase = true) }
@@ -189,7 +193,7 @@ class ChangeActionsTest {
         fun change(to: String, folder: FolderKey? = null): Boolean {
             val item = item(1, 1000, name = name)
             return makeChange(
-                change = Change(item, folder ?: item.folder, to),
+                change = Change(item, folder, to),
                 update = ::update,
                 nameNow = { name },
                 isFree = { free -> others.none { it.equals(free, ignoreCase = true) } },
@@ -248,8 +252,8 @@ class ChangeActionsTest {
         val file = OneFile()
         val item = item(1, 1000, name = "strand.jpg")
         val done = makeChange(
-            change = Change(item, item.folder, "STRAND.jpg"),
-            update = { new -> file.update(new).also { if (new == "STRAND.jpg") throw IllegalStateException() } },
+            change = Change(item, name = "STRAND.jpg"),
+            update = { step -> file.update(step).also { if (step.name == "STRAND.jpg") throw IllegalStateException() } },
             nameNow = { file.name },
             isFree = { true },
             onFailure = {},
@@ -265,11 +269,12 @@ class ChangeActionsTest {
         val item = item(1, 1000, name = "strand.jpg")
         launch(job) {
             result = changeInBatches(
-                listOf(Change(item, item.folder, "STRAND.jpg")),
+                listOf(Change(item, name = "STRAND.jpg")),
                 holds = { true },
                 onFailure = {},
                 mayWrite = { true },
                 ask = { true },
+                current = { it },
                 apply = { change ->
                     makeChange(change, { job.cancel(); file.update(it) }, { file.name }, { true }, onFailure = {})
                 },
@@ -281,13 +286,52 @@ class ChangeActionsTest {
 
     @Test fun undoingGoesBackToTheFolderAndTheName() {
         val item = item(1, 1000, name = "a.jpg")
-        val change = Change(item, album, "b.jpg")
-        val back = change.undone()
+        val back = Change(item, to = album).undone()
         assertEquals(item.folder, back.to)
         assertEquals("a.jpg", back.name)
         assertEquals(item.id, back.item.id)
         // Where the item is by then.
         assertEquals(album, back.item.folder)
-        assertEquals(change, back.undone())
+    }
+
+    private val path = "relative_path"
+    private val displayName = "_display_name"
+
+    @Test fun aMoveWritesOnlyTheFolder() {
+        assertEquals(mapOf(path to album.relativePath), columnsOf(Change(item(1, 1000), to = album)))
+    }
+
+    @Test fun aRenameWritesOnlyTheName() {
+        assertEquals(mapOf(displayName to "b.jpg"), columnsOf(Change(item(1, 1000), name = "b.jpg")))
+    }
+
+    @Test fun aRenameInTwoStepsWritesOnlyTheNameAlsoOnTheWayBack() {
+        val file = OneFile().apply { refuses = { it == "STRAND.jpg" } }
+        file.change("STRAND.jpg")
+        assertEquals(listOf("strand~.jpg", "STRAND.jpg", "strand.jpg"), file.updates)
+        assertEquals(List(3) { setOf(displayName) }, file.written)
+    }
+
+    @Test fun undoingAMoveWritesFolderAndName() {
+        val item = item(1, 1000, name = "a.jpg")
+        assertEquals(
+            mapOf(path to item.relativePath, displayName to "a.jpg"),
+            columnsOf(Change(item, to = album).undone()),
+        )
+    }
+
+    @Test fun theResultHasTheItemAsItWasRightBefore() = runTest {
+        val old = item(1, 1000, name = "a.jpg")
+        val now = old.copy(relativePath = "Pictures/B/", name = "b.jpg")
+        val result = changeInBatches(
+            listOf(Change(old, to = album)),
+            holds = { true },
+            onFailure = {},
+            mayWrite = { true },
+            ask = { true },
+            current = { now },
+            apply = { it.item == now },
+        )
+        assertEquals(listOf(Change(now, to = album)), result.done)
     }
 }

@@ -46,8 +46,10 @@ private const val TAG = "ChangeRequests"
 /**
  * Makes [changes] batch by batch. [mayWrite] tells what Android lets the app change already; for the
  * rest of a batch [ask] puts the request to the user and tells whether they agreed. [apply] makes one
- * change and tells whether it worked. [holds] turns false once the numbers of the items can stand for
- * other files; nothing is asked for or changed after that.
+ * change and tells whether it worked. It gets the item as [current] reads it right before, and so does
+ * the result: the list the item is from can be behind, and an undo goes back to what was there.
+ * [holds] turns false once the numbers of the items can stand for other files; nothing is asked for or
+ * changed after that.
  *
  * [onDone] is told how many changes are made: first when Android has agreed to a batch, then after
  * each change. If the coroutine is cancelled, the result still says what was done by then. A change
@@ -61,6 +63,7 @@ internal suspend fun changeInBatches(
     onFailure: (Exception) -> Unit = { Log.w(TAG, "Changing the library failed", it) },
     mayWrite: suspend (MediaItem) -> Boolean,
     ask: suspend (List<MediaItem>) -> Boolean,
+    current: suspend (MediaItem) -> MediaItem,
     apply: suspend (Change) -> Boolean,
 ): ChangeResult {
     val done = ArrayList<Change>()
@@ -92,14 +95,14 @@ internal suspend fun changeInBatches(
                 if (!currentCoroutineContext().isActive) return result()
                 // Asked each time: the user can take long to agree, and many changes take long too.
                 if (!holds()) return result(stale = true)
-                val applied = try {
+                val made = try {
                     // Whether a change was made must be known also if it is cancelled meanwhile.
-                    withContext(NonCancellable) { apply(change) }
+                    withContext(NonCancellable) { change.copy(item = current(change.item)).takeIf { apply(it) } }
                 } catch (e: Exception) {
                     onFailure(e)
-                    false
+                    null
                 }
-                if (applied) done += change else failed++
+                if (made != null) done += made else failed++
                 reached++
                 onDone(done.size)
             }
@@ -110,9 +113,14 @@ internal suspend fun changeInBatches(
     return result()
 }
 
+/** The columns [change] writes, and no others. */
+internal fun columnsOf(change: Change): Map<String, String> = buildMap {
+    change.to?.let { put(MediaStore.MediaColumns.RELATIVE_PATH, it.relativePath) }
+    change.name?.let { put(MediaStore.MediaColumns.DISPLAY_NAME, it) }
+}
+
 /**
- * Makes [change] and tells whether it worked. [update] asks Android for the folder of the change and
- * the name it is given.
+ * Makes [change] and tells whether it worked. [update] asks Android for the change it is given.
  *
  * Android reports a new name that differs from the old one only in case as made, but keeps the old one.
  * So that goes over a name that [isFree] in the folder. If the wanted name is not there afterwards, as
@@ -121,14 +129,15 @@ internal suspend fun changeInBatches(
  */
 internal fun makeChange(
     change: Change,
-    update: (name: String) -> Boolean,
+    update: (Change) -> Boolean,
     nameNow: () -> String?,
     isFree: (name: String) -> Boolean,
     onFailure: (Exception) -> Unit = { Log.w(TAG, "Renaming in two steps failed", it) },
 ): Boolean {
     val (item, to, wanted) = change
-    val onlyCase = item.folder isSameAs to && wanted != item.name && wanted.equals(item.name, ignoreCase = true)
-    if (!onlyCase) return update(wanted)
+    val staysThere = to == null || item.folder isSameAs to
+    val onlyCase = staysThere && wanted != item.name && wanted.equals(item.name, ignoreCase = true)
+    if (!onlyCase) return update(change)
 
     fun tried(step: () -> Boolean): Boolean = try {
         step()
@@ -139,11 +148,11 @@ internal fun makeChange(
 
     // A hundred taken ones in a row do not happen by chance.
     val temporary = temporaryNames(item.name).take(100).firstOrNull(isFree) ?: return false
-    if (!update(temporary)) return false
-    tried { update(wanted) }
+    if (!update(change.copy(name = temporary))) return false
+    tried { update(change) }
     // Android's answer says nothing here, so the name is looked at.
     if (tried { nameNow() == wanted }) return true
-    tried { update(item.name) }
+    tried { update(change.copy(name = item.name)) }
     return false
 }
 
@@ -199,7 +208,15 @@ class ChangeRequests(
         onDone: (Int) -> Unit,
     ): ChangeResult = pending.one.withLock {
         resultOn(Dispatchers.IO) {
-            changeInBatches(changes, holds = holds, onDone = onDone, mayWrite = ::mayWrite, ask = ::ask, apply = ::apply)
+            changeInBatches(
+                changes,
+                holds = holds,
+                onDone = onDone,
+                mayWrite = ::mayWrite,
+                ask = ::ask,
+                current = ::current,
+                apply = ::apply,
+            )
         }
     }
 
@@ -225,23 +242,27 @@ class ChangeRequests(
 
     private fun apply(change: Change): Boolean = makeChange(
         change = change,
-        update = { name -> update(change.item, change.to, name) },
-        nameNow = { nameOf(change.item) },
-        isFree = { name -> isFree(change.to, name) },
+        update = ::update,
+        nameNow = { current(change.item).name },
+        isFree = { name -> isFree(change.to ?: change.item.folder, name) },
     )
 
     /** If the name is taken there, Android adds a number to it and overwrites nothing. */
-    private fun update(item: MediaItem, to: FolderKey, name: String): Boolean {
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.RELATIVE_PATH, to.relativePath)
-            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-        }
-        return context.contentResolver.update(item.uri(), values, null) == 1
+    private fun update(change: Change): Boolean {
+        val values = ContentValues()
+        for ((column, value) in columnsOf(change)) values.put(column, value)
+        return context.contentResolver.update(change.item.uri(), values, null) == 1
     }
 
-    private fun nameOf(item: MediaItem): String? = context.contentResolver
-        .query(item.uri(), arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+    /** [item] with the folder and name it has at this moment. Throws if Android does not show it. */
+    private fun current(item: MediaItem): MediaItem {
+        val columns = arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME)
+        val row = context.contentResolver.query(item.uri(), columns, null, null, null)
+        return checkNotNull(row) { "No cursor from MediaStore" }.use {
+            check(it.moveToFirst()) { "The item is gone" }
+            item.copy(relativePath = it.getString(0) ?: item.relativePath, name = it.getString(1) ?: item.name)
+        }
+    }
 
     /** Whether the app sees no file of this name in [folder]. Android does not tell names apart by case. */
     private fun isFree(folder: FolderKey, name: String): Boolean {

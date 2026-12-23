@@ -15,19 +15,19 @@ sealed interface Message {
  */
 class Messenger(private val scope: CoroutineScope, private val say: suspend (Message) -> Boolean) {
     private var showing: Job? = null
-    private var undoes = false
+    private var told: Message? = null
 
     /** Shows [message] in place of the one before and runs [onUndo] if the user asks for it. */
     fun tell(message: Message, onUndo: () -> Unit = {}) {
         showing?.cancel()
-        undoes = message.undo
+        told = message
         showing = scope.launch {
             if (say(message) && message.undo) onUndo()
         }
     }
 
-    /** Takes away a message that offers to undo. Others stay. */
-    fun dropUndo() {
-        if (undoes) showing?.cancel()
+    /** Takes away a message that offers to undo, if it is one [of] those meant. Others stay. */
+    fun dropUndo(of: (Message) -> Boolean = { true }) {
+        if (told?.let { it.undo && of(it) } == true) showing?.cancel()
     }
 }

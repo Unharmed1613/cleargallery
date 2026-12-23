@@ -22,12 +22,18 @@ fun withoutHidden(items: List<MediaItem>, hidden: Set<FolderKey>): List<MediaIte
     return items.filterNot { paths[it.volume]?.contains(it.relativePath) == true }
 }
 
-/** What an item is to become. The file's content stays. */
-data class Change(val item: MediaItem, val to: FolderKey, val name: String)
+/**
+ * What an item is to become: a move has only a folder [to], a rename only a [name]. Null stays as it is
+ * and is never written, because [item] can be older than the file. The file's content stays.
+ */
+data class Change(val item: MediaItem, val to: FolderKey? = null, val name: String? = null)
 
-/** Back to the folder and name of [Change.item], for the item as it is once this change is made. */
+/**
+ * Takes a move back. The only change with both: Android may have added a number to the name, if it was
+ * taken in the other folder.
+ */
 fun Change.undone(): Change = Change(
-    item = item.copy(volume = to.volume, relativePath = to.relativePath, name = name),
+    item = if (to == null) item else item.copy(volume = to.volume, relativePath = to.relativePath),
     to = item.folder,
     name = item.name,
 )
