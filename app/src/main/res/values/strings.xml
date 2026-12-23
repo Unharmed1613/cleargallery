@@ -49,6 +49,15 @@
     <string name="coordinates_copied">Coordinates copied</string>
     <string name="play_video">Play video</string>
     <string name="video_error">This video cannot be played.</string>
+    <string name="video_position">Position in the video</string>
+    <plurals name="video_skip_back">
+        <item quantity="one">Skip back %d second</item>
+        <item quantity="other">Skip back %d seconds</item>
+    </plurals>
+    <plurals name="video_skip_forward">
+        <item quantity="one">Skip forward %d second</item>
+        <item quantity="other">Skip forward %d seconds</item>
+    </plurals>
     <string name="photo_error">This photo cannot be shown.</string>
     <plurals name="items">
         <item quantity="one">%d item</item>

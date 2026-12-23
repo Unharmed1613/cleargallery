@@ -2,6 +2,7 @@ package eu.cleargallery.app.ui
 
 import android.content.Context
 import android.util.Log
+import androidx.annotation.PluralsRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,9 +31,12 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.AudioAttributes
@@ -42,6 +47,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.compose.material3.Player
 import androidx.media3.ui.compose.material3.PlayerDefaults
+import androidx.media3.ui.compose.material3.buttons.SeekBackButton
+import androidx.media3.ui.compose.material3.buttons.SeekForwardButton
+import androidx.media3.ui.compose.material3.indicator.ProgressSlider
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.data.uri
@@ -150,6 +158,31 @@ fun VideoPage(
                                     Modifier.align(Alignment.Center),
                                     backSecondary = {},
                                     forwardSecondary = {},
+                                    // media3 1.11.2 reads out its own labels of these two with a bare "%d".
+                                    // Built as PlayerDefaults builds them, so that they look the same.
+                                    back = {
+                                        SeekBackButton(
+                                            it,
+                                            Modifier.skipButton(),
+                                            contentDescription = { skipLabel(R.plurals.video_skip_back, seekBackAmountMs) },
+                                        )
+                                    },
+                                    forward = {
+                                        SeekForwardButton(
+                                            it,
+                                            Modifier.skipButton(),
+                                            contentDescription = { skipLabel(R.plurals.video_skip_forward, seekForwardAmountMs) },
+                                        )
+                                    },
+                                )
+                            },
+                            // media3's time bar has no name of its own.
+                            bottomControls = { playing, visible ->
+                                val name = stringResource(R.string.video_position)
+                                PlayerDefaults.BottomControls(
+                                    playing,
+                                    visible,
+                                    progressSlider = { ProgressSlider(it, Modifier.semantics { contentDescription = name }) },
                                 )
                             },
                         )
@@ -188,6 +221,18 @@ fun VideoPage(
             }
         }
     }
+}
+
+/** The size and background of media3's own middle sized button; its modifier for that is internal. */
+@Composable
+private fun Modifier.skipButton(): Modifier =
+    size(50.dp).background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.8f), ButtonDefaults.shape)
+
+/** What a skip button does, with the step the player really takes. */
+@Composable
+private fun skipLabel(@PluralsRes label: Int, stepMs: Long): String {
+    val seconds = (stepMs / 1000).toInt()
+    return pluralStringResource(label, seconds, seconds)
 }
 
 @Composable
