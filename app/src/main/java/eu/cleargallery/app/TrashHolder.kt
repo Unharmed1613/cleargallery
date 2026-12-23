@@ -1,14 +1,21 @@
 package eu.cleargallery.app
 
+import eu.cleargallery.app.core.ItemKey
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.key
 import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.TrashResult
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * What to say after a move: how much was moved, was not, or could not be looked up, and with
@@ -23,6 +30,24 @@ data class TrashMessage(
     val stale: Boolean = false,
 )
 
+/** Closer together than this, two taps are one double tap: nobody reacts to a new picture that fast. */
+private const val DOUBLE_TAP_MS = 500L
+
+/**
+ * Tells the further taps of a double tap from the first one. The picture can have changed in between,
+ * so that they would hit the next one.
+ */
+class DoubleTap {
+    private var last: Long? = null
+
+    /** Whether a tap at [nowMs] belongs to the one before. */
+    fun isRepeated(nowMs: Long): Boolean {
+        val before = last
+        last = nowMs
+        return before != null && nowMs - before < DOUBLE_TAP_MS
+    }
+}
+
 private val STALE = TrashResult(emptyList(), declined = false, stale = true)
 
 /**
@@ -30,7 +55,9 @@ private val STALE = TrashResult(emptyList(), declined = false, stale = true)
  * access, the message and its undo. All of it runs on the thread of [scope], the main thread.
  *
  * [canOffer] is false where Android has no such access, [say] shows a message and returns whether
- * the user asked to undo, [changed] is called when the library is to be read again.
+ * the user asked to undo, [removed] is told at once what has been moved to the trash and the library
+ * version it was read under, [changed] is called when the library is to be read again. [worker] is
+ * for what takes too long for the main thread.
  */
 class TrashHolder(
     private val scope: CoroutineScope,
@@ -40,7 +67,9 @@ class TrashHolder(
     private val say: suspend (TrashMessage) -> Boolean,
     private val deselect: suspend (List<MediaItem>) -> Unit,
     private val clearSelection: () -> Unit,
+    private val removed: suspend (List<MediaItem>, String?) -> Unit,
     private val changed: () -> Unit,
+    private val worker: CoroutineContext = Dispatchers.Default,
 ) {
     private val _offer = MutableStateFlow<CompletableDeferred<Boolean?>?>(null)
 
@@ -55,7 +84,16 @@ class TrashHolder(
 
     private var message: Job? = null
     private var messageUndoes = false
-    private var deleting: Job? = null
+
+    /** A tap on Delete that is not done with yet. [items] is what it asks for, once its turn has come. */
+    private class Deletion(val version: String?) {
+        var items: List<MediaItem> = emptyList()
+    }
+
+    private val deletions = ArrayList<Deletion>()
+
+    // One deletion after the other, in the order of the taps.
+    private val deleting = Mutex()
     private var restoring: Job? = null
 
     fun onLibrary(now: String?) {
@@ -78,24 +116,47 @@ class TrashHolder(
 
     /**
      * Moves to the trash what [pick] returns for the moment of the tap, items read under the library
-     * version [version].
+     * version [version]. A tap while another deletion is running waits for it. What that one asks for
+     * already is left out, so that a second tap on the same picture does not ask twice.
      */
     fun delete(pick: suspend () -> List<MediaItem>, version: String?, access: TrashAccess) {
-        if (deleting?.isActive == true) return
-        deleting = scope.launch {
-            val items = pick()
-            val current = holds(version, access)
-            // All gone meanwhile: the grid only has to catch up.
-            if (current && items.isEmpty()) return@launch changed()
-            if (current && !offerAccess(access)) {
-                // A new version closes the offer too, and that is not the user's choice.
-                if (!holds(version, access)) after(STALE, false, items.size, version, access)
-                return@launch
+        val before = deletions.filter { it.version == version }
+        val own = Deletion(version)
+        deletions += own
+        scope.launch {
+            try {
+                deleting.withLock {
+                    val picked = pick()
+                    own.items = notIn(before, picked)
+                    if (picked.isEmpty() || own.items.isNotEmpty()) moveToTrash(own.items, version, access)
+                }
+            } finally {
+                deletions -= own
             }
-            val result =
-                if (current) access.setTrashed(items, true) { holds(version, access) } else STALE
-            after(result, restoring = false, items.size, version, access)
         }
+    }
+
+    /** What none of the deletions [before] has asked for. */
+    private suspend fun notIn(before: List<Deletion>, picked: List<MediaItem>): List<MediaItem> {
+        if (before.all { it.items.isEmpty() }) return picked
+        return withContext(worker) {
+            val asked = before.flatMapTo(HashSet<ItemKey>()) { deletion -> deletion.items.map { it.key } }
+            picked.filter { it.key !in asked }
+        }
+    }
+
+    private suspend fun moveToTrash(items: List<MediaItem>, version: String?, access: TrashAccess) {
+        val current = holds(version, access)
+        // All gone meanwhile: the grid only has to catch up.
+        if (current && items.isEmpty()) return changed()
+        if (current && !offerAccess(access)) {
+            // A new version closes the offer too, and that is not the user's choice.
+            if (!holds(version, access)) after(STALE, false, items.size, version, access)
+            return
+        }
+        val result =
+            if (current) access.setTrashed(items, true) { holds(version, access) } else STALE
+        after(result, restoring = false, items.size, version, access)
     }
 
     /**
@@ -163,6 +224,7 @@ class TrashHolder(
         access: TrashAccess,
     ) {
         val done = result.done
+        if (!restoring && done.isNotEmpty()) removed(done, version)
         if (done.isNotEmpty()) deselect(done)
         if (done.isNotEmpty() || !result.declined) changed()
         // Whatever was asked for and did not come back is to be said, also if it has vanished.

@@ -4,6 +4,7 @@ import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.item
 import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.TrashResult
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -61,6 +62,10 @@ class TrashHolderTest {
         val dismissed = mutableListOf<TrashMessage>()
         var cleared = 0
         var changed = 0
+        val removed = mutableListOf<Pair<List<Long>, String?>>()
+
+        /** What was removed when the library was to be read again. */
+        val removedBefore = mutableListOf<Int>()
         val holder = TrashHolder(
             scope = scope.backgroundScope,
             canOffer = canOffer,
@@ -78,7 +83,12 @@ class TrashHolderTest {
             },
             deselect = { items -> deselected += items.map { it.id } },
             clearSelection = { cleared++ },
-            changed = { changed++ },
+            removed = { items, version -> removed += items.map { it.id } to version },
+            changed = {
+                changed++
+                removedBefore += removed.size
+            },
+            worker = EmptyCoroutineContext,
         )
 
         /** A tap on Delete with items that were read under version "a". */
@@ -144,12 +154,70 @@ class TrashHolderTest {
         assertEquals(1, access.asked.size)
     }
 
-    @Test fun aSecondTapWhileOneIsRunningIsIgnored() = test {
+    @Test fun aSecondTapOnTheSamePictureDeletesNothingMore() = test {
+        for (declined in listOf(false, true)) {
+            val screen = Screen(this).apply { offered = true }
+            val access = Access().apply { waiting = CompletableDeferred() }
+            if (declined) access.result = { TrashResult(emptyList(), declined = true) }
+            repeat(3) { screen.delete(two.take(1), access) }
+            access.waiting!!.complete(Unit)
+            assertEquals(listOf(listOf(1L) to true), access.asked)
+            // Once that is over, the same picture can be asked for again.
+            screen.delete(two.take(1), access)
+            assertEquals(2, access.asked.size)
+        }
+    }
+
+    @Test fun aDeleteDuringAnotherOneRunsAfterIt() = test {
         val screen = Screen(this).apply { offered = true }
         val access = Access().apply { waiting = CompletableDeferred() }
+        screen.delete(two.take(1), access)
         screen.delete(two, access)
-        screen.delete(two, access)
+        screen.delete(listOf(item(3, 3000)), access)
+        assertEquals(listOf(listOf(1L) to true), access.asked)
+        access.waiting!!.complete(Unit)
+        assertEquals(listOf(listOf(1L) to true, listOf(2L) to true, listOf(3L) to true), access.asked)
+        assertEquals(listOf(1L, 2L, 3L), screen.removed.flatMap { it.first })
+    }
+
+    @Test fun aWaitingDeleteAsksForNothingUnderAnotherVersion() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access().apply { waiting = CompletableDeferred() }
+        screen.delete(two.take(1), access)
+        screen.delete(two.drop(1), access)
+        access.version = "b"
+        access.waiting!!.complete(Unit)
         assertEquals(1, access.asked.size)
+        assertEquals(stale, screen.said.last())
+    }
+
+    @Test fun whatIsConfirmedIsRemovedBeforeTheLibraryIsReadAgain() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access().apply { result = { TrashResult(it.take(1), declined = false, failed = 1) } }
+        screen.delete(two, access)
+        assertEquals(listOf(listOf(1L) to "a"), screen.removed)
+        assertEquals(listOf(1), screen.removedBefore)
+        // An undo removes nothing.
+        screen.taps.single().complete(true)
+        assertEquals(1, screen.removed.size)
+        assertEquals(2, screen.changed)
+    }
+
+    @Test fun withoutAConfirmationNothingIsRemoved() = test {
+        for (result in listOf(
+            TrashResult(emptyList(), declined = true),
+            TrashResult(emptyList(), declined = false, unchecked = 2),
+            TrashResult(emptyList(), declined = false, failed = 2),
+        )) {
+            val screen = Screen(this).apply { offered = true }
+            screen.delete(two, Access().apply { this.result = { result } })
+            assertEquals(emptyList<Any>(), screen.removed)
+        }
+    }
+
+    @Test fun onlyTheFirstTapOfADoubleTapCounts() {
+        val taps = DoubleTap()
+        assertEquals(listOf(false, true, true, false), listOf(1_000L, 1_200L, 1_600L, 2_100L).map(taps::isRepeated))
     }
 
     @Test fun undoRestoresExactlyWhatWasConfirmed() = test {

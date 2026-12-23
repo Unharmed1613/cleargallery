@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.util.Log
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -33,6 +34,7 @@ import eu.cleargallery.app.core.key
 import eu.cleargallery.app.core.namesByVolume
 import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Hints
+import eu.cleargallery.app.data.MediaList
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.data.TrashedItem
 import eu.cleargallery.app.ui.GridPosition
@@ -154,6 +156,14 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         private set
 
     val video = VideoPlayback(application)
+
+    /** What has been read, for a view that does not follow a grid. Compared off the main thread. */
+    val library: Flow<MediaList> = media.items.filterNotNull().flowOn(Dispatchers.Default)
+
+    /** Whether the last read of the library failed. */
+    val failed: StateFlow<Boolean> = media.failed
+
+    fun readAgain() = media.refresh()
 
     /** The picture whose tile the grid shall bring into view. */
     var reveal by mutableStateOf<MediaItem?>(null)
@@ -392,6 +402,10 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         say = ::say,
         deselect = ::deselect,
         clearSelection = ::clearSelection,
+        removed = { items, version ->
+            viewer?.onDeleted(items)
+            media.remove(items, version)
+        },
         changed = {
             media.refresh()
             if (trashOpen.value) loadTrash()
@@ -411,8 +425,13 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         trasher.delete(picker(picked.ids, picked.version), picked.version, access)
     }
 
-    fun delete(shown: MediaItem, version: String?, access: TrashAccess) =
+    private val deleteTaps = DoubleTap()
+
+    /** Moves the item the single view shows to the trash. */
+    fun delete(shown: MediaItem, version: String?, access: TrashAccess) {
+        if (deleteTaps.isRepeated(SystemClock.uptimeMillis())) return
         trasher.delete(picker(shown, version), version, access)
+    }
 
     /** Brings the selected items of the trash back. */
     fun restoreSelection(access: TrashAccess) {

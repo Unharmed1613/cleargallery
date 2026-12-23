@@ -17,9 +17,13 @@ class ClearGalleryApp : Application() {
 
     val media by lazy {
         // With partial access the user can change the selection while the access stays partial.
-        MediaRepository(this, scope, fullAccess = { mediaAccess(this) == Access.FULL }) {
-            mediaAccess(this).takeUnless { it == Access.PARTIAL }
-        }
+        MediaRepository(
+            this,
+            scope,
+            mayRead = { mediaAccess(this) != Access.NONE },
+            fullAccess = { mediaAccess(this) == Access.FULL },
+            grant = { mediaAccess(this).takeUnless { it == Access.PARTIAL } },
+        )
     }
 
     val favorites by lazy {

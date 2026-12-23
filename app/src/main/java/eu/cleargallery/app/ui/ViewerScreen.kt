@@ -69,10 +69,14 @@ import eu.cleargallery.app.GalleryViewModel
 import eu.cleargallery.app.GridModel
 import eu.cleargallery.app.R
 import eu.cleargallery.app.Tab
+import eu.cleargallery.app.core.ItemKey
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.indexAfterChange
+import eu.cleargallery.app.core.key as itemKey
+import eu.cleargallery.app.core.pagesStillThere
+import eu.cleargallery.app.data.MediaList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
@@ -105,6 +109,33 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
 
     val current: MediaItem? get() = items.getOrNull(pager.currentPage)
 
+    /** What the view was opened with, for [follow]. */
+    private val opened = items
+
+    /** What was moved to the trash from here on. That it is missing is certain, whatever has been read. */
+    private val deleted = HashSet<ItemKey>()
+
+    /** Tells that [items] have been moved to the trash. Call it before a list without them arrives. */
+    fun onDeleted(items: List<MediaItem>) {
+        items.mapTo(deleted) { it.itemKey }
+    }
+
+    /**
+     * Keeps the pictures the view was opened with for as long as they are in [library], also those that
+     * are no longer favorites: a second tap on the heart has to reach the same picture. False as [adopt].
+     */
+    suspend fun follow(library: MediaList): Boolean {
+        // Which files these numbers stand for is not known. The next read tells.
+        val newVersion = library.version ?: return true
+        if (newVersion != version) return false
+        val shown = items
+        val gone = deleted.toSet()
+        val pages = withContext(Dispatchers.Default) {
+            pagesStillThere(opened.mapTo(HashSet()) { it.itemKey }, shown, library.items, library.complete, gone)
+        }
+        return adopt(pages, complete = true, newVersion)
+    }
+
     /**
      * Takes over [new] with the open picture kept on screen, or its neighbour if it is gone. While [new]
      * is not [complete], a missing picture proves nothing and nothing changes. False if nothing is left,
@@ -116,14 +147,15 @@ class ViewerPosition(items: List<MediaItem>, page: Int, version: String?) {
             // A page must not move under the finger.
             snapshotFlow { pager.isScrollInProgress }.first { !it }
             val old = items
-            val current = current?.id ?: return new.isNotEmpty()
+            val currentKey = this.current?.itemKey ?: return new.isNotEmpty()
+            val current = currentKey.id
             val (page, gone) = withContext(Dispatchers.Default) {
                 val ids = new.map { it.id }
                 indexAfterChange(old.map { it.id }, ids, current) to (current !in ids)
             }
             // The user went on meanwhile.
             if (pager.isScrollInProgress || this.current?.id != current) continue
-            if (gone && !complete) return true
+            if (gone && !complete && currentKey !in deleted) return true
             if (page == null) return false
             // Both at once, so that no other picture shows in between.
             items = new
@@ -161,7 +193,7 @@ fun ViewerScreen(model: GalleryViewModel, trash: TrashRequests) {
             CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
         } else {
             CompositionLocalProvider(LocalThumbnails provides model.thumbnails) {
-                Viewer(model, position, grid, trash)
+                Viewer(model, position, grid, trash, favorites = tab == Tab.FAVORITES)
             }
         }
     }
@@ -181,15 +213,29 @@ private fun Restore(model: GalleryViewModel, grid: GridModel?) {
             model.closeViewer()
         }
     }
+    // The area behind offers to try again.
+    val failed by model.failed.collectAsStateWithLifecycle()
+    LaunchedEffect(failed) { if (failed) model.closeViewer() }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: GridModel?, trash: TrashRequests) {
+private fun Viewer(
+    model: GalleryViewModel,
+    position: ViewerPosition,
+    grid: GridModel?,
+    trash: TrashRequests,
+    favorites: Boolean,
+) {
     val latest by rememberUpdatedState(grid)
-    LaunchedEffect(position) {
-        snapshotFlow { latest }.filterNotNull().collectLatest {
-            if (!position.adopt(it.timeline.items, it.complete, it.version)) model.closeViewer()
+    LaunchedEffect(position, favorites) {
+        if (favorites) {
+            // Not the grid: what is unmarked here leaves it at once.
+            model.library.collectLatest { if (!position.follow(it)) model.closeViewer() }
+        } else {
+            snapshotFlow { latest }.filterNotNull().collectLatest {
+                if (!position.adopt(it.timeline.items, it.complete, it.version)) model.closeViewer()
+            }
         }
     }
     LaunchedEffect(position) {
@@ -267,8 +313,8 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     }
                 }
             }
-            val favorites by model.favoriteIds.collectAsStateWithLifecycle()
-            val favorite = item.id in favorites
+            val marked by model.favoriteIds.collectAsStateWithLifecycle()
+            val favorite = item.id in marked
             Row(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -368,7 +414,7 @@ internal fun BarImage(icon: Int, description: String?) {
 
 /** Light symbols on the black ground, and the system's bars hidden together with the viewer's. */
 @Composable
-private fun SystemBars(visible: Boolean) {
+internal fun SystemBars(visible: Boolean) {
     val view = LocalView.current
     val window = LocalActivity.current?.window ?: return
     val controller = remember(window, view) { WindowCompat.getInsetsController(window, view) }

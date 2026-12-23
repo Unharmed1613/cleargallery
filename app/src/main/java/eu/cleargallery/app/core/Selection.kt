@@ -22,6 +22,24 @@ fun indexAfterChange(old: List<Long>, new: List<Long>, current: Long): Int? {
 }
 
 /**
+ * What the single view shows of its pages [opened], now [shown], once the library has become [library]:
+ * all that is still there, whether or not it is still a favorite. While [library] is not [complete], a
+ * missing item stays, except if it is known to be [deleted]. Walks the library, so not for the main thread.
+ */
+fun pagesStillThere(
+    opened: Set<ItemKey>,
+    shown: List<MediaItem>,
+    library: List<MediaItem>,
+    complete: Boolean,
+    deleted: Set<ItemKey>,
+): List<MediaItem> {
+    val there = library.filter { it.key in opened }
+    if (complete) return there.sortedWith(timelineOrder)
+    val found = there.mapTo(HashSet()) { it.key }
+    return (there + shown.filter { it.key !in found && it.key !in deleted }).sortedWith(timelineOrder)
+}
+
+/**
  * The selection while a finger has gone from the item at [anchor] to the one at [current] of [ids]:
  * everything in between is added to [base], or taken from it if the anchor was selected in [base].
  * Costs as much as [base] and the range together, so call it when the finger reaches another item,

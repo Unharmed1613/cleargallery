@@ -22,16 +22,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -65,7 +61,6 @@ fun MediaItem.uri(): Uri = ContentUris.withAppendedId(
 
 private const val TAG = "MediaRepository"
 private const val FIRST_ITEMS = 200
-private const val SETTLE_MS = 500L
 
 private val PROJECTION = arrayOf(
     FileColumns._ID,
@@ -94,60 +89,50 @@ private const val NO_DATE_TAKEN = "(${FileColumns.DATE_TAKEN} IS NULL OR ${FileC
  *
  * [grant] stands for what the app may read at the moment: a new value forces a new read. Null means
  * that it can change without the value doing so (the user picks other photos), so every [refresh] reads.
- * [fullAccess] tells whether the app may read the whole library.
+ * [fullAccess] tells whether the app may read the whole library, [mayRead] whether it may read
+ * anything: without that nothing is asked for.
  */
 class MediaRepository(
     context: Context,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
+    private val mayRead: () -> Boolean,
     private val fullAccess: () -> Boolean,
     private val grant: () -> Any?,
 ) {
     private val context = context.applicationContext
     private val resolver: ContentResolver = this.context.contentResolver
 
-    private val _items = MutableStateFlow<MediaList?>(null)
+    private val library = object : Library {
+        override fun mayRead() = this@MediaRepository.mayRead()
+        override fun grant() = this@MediaRepository.grant()
+        override fun stamp(grant: Any?) = readStamp(grant)
+        override fun state() = ReadState(version(), fullAccess())
+        override suspend fun query(limit: Int?) = queryItems(limit)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val reader = LibraryReader(library, scope, Dispatchers.IO.limitedParallelism(1)) {
+        Log.w(TAG, "Reading the library failed", it)
+    }
 
     /** Null while nothing has been loaded yet. */
-    val items: StateFlow<MediaList?> = _items.asStateFlow()
+    val items: StateFlow<MediaList?> = reader.items
 
-    // One at a time: guards the three fields below.
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val confined = Dispatchers.IO.limitedParallelism(1)
-    private var run: Job? = null
-
-    /** What the running or last successful read covers. */
-    private var covered: LibraryStamp? = null
-    private var lastGrant: Any? = null
+    /** Whether the last read failed. [refresh] tries again. */
+    val failed: StateFlow<Boolean> = reader.failed
 
     init {
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            private var pending: Job? = null
-
-            override fun onChange(selfChange: Boolean) {
-                pending?.cancel()
-                pending = scope.launch {
-                    delay(SETTLE_MS)
-                    refresh()
-                }
-            }
+            override fun onChange(selfChange: Boolean) = reader.onChange()
         }
         resolver.registerContentObserver(MediaStore.AUTHORITY_URI, true, observer)
     }
 
-    /** Reads the library again unless nothing has changed. A newer read replaces a running one. */
-    fun refresh() {
-        scope.launch(confined) {
-            val granted = grant()
-            val stamp = readStamp(granted)
-            if (stamp != null && isCurrent(stamp, covered)) return@launch
-            run?.cancel()
-            covered = stamp
-            // What was read with other rights is not the whole library under the new ones.
-            if (granted != lastGrant) _items.update { it?.copy(complete = false) }
-            lastGrant = granted
-            run = scope.launch(confined) { load() }
-        }
-    }
+    /** Reads the library again unless nothing has changed. */
+    fun refresh() = reader.refresh()
+
+    /** Takes [items], read under [version], off the list at once, see [LibraryReader.remove]. */
+    suspend fun remove(items: List<MediaItem>, version: String?) = reader.remove(items, version)
 
     /** The items in Android's trash. Throws if they cannot be read, so that it never looks empty by mistake. */
     suspend fun loadTrash(): List<TrashedItem> {
@@ -162,20 +147,6 @@ class MediaRepository(
         }
     }
 
-    private suspend fun load() {
-        try {
-            val versioned = publishLibrary(_items, ::readState, ::queryItems)
-            currentCoroutineContext().ensureActive()
-            // Without a version nothing can be deleted, so such a list is read again next time.
-            if (!versioned) covered = null
-        } catch (e: Exception) {
-            // A replaced read ends here too: it must neither log nor touch what the newer one covers.
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Reading the library failed", e)
-            covered = null
-        }
-    }
-
     /** MediaStore's version at this moment, null if it cannot be read. */
     fun version(): String? = try {
         MediaStore.getVersion(context)
@@ -183,8 +154,6 @@ class MediaRepository(
         Log.w(TAG, "Reading the library version failed", e)
         null
     }
-
-    private fun readState() = ReadState(version(), fullAccess())
 
     private fun readStamp(granted: Any?): LibraryStamp? = try {
         LibraryStamp(
@@ -338,16 +307,20 @@ internal fun newestOf(dated: List<MediaItem>, undated: List<MediaItem>, limit: I
 
 /**
  * Reads the library into [state]. While there is nothing to show yet, the newest items come first.
- * A failing [query] leaves [state] as it was. False if the list that was read has no version.
+ * A failing [query] leaves [state] as it was. [correct] has the last word on a list before it is
+ * published. False if the list that was read has no version.
  */
 internal suspend fun publishLibrary(
     state: MutableStateFlow<MediaList?>,
     readState: () -> ReadState = { ReadState() },
+    correct: (MediaList) -> MediaList = { it },
     query: suspend (limit: Int?) -> List<MediaItem>,
 ): Boolean {
     suspend fun read(limit: Int?): MediaList {
         val before = readState()
         val items = query(limit)
+        // A read that was stopped must not publish, whatever its query made of that.
+        currentCoroutineContext().ensureActive()
         val after = readState()
         // Only what held for the whole read counts for the list.
         return MediaList(
@@ -357,8 +330,8 @@ internal suspend fun publishLibrary(
             full = before.full && after.full,
         )
     }
-    if (state.value == null) state.value = read(FIRST_ITEMS)
+    if (state.value == null) state.value = correct(read(FIRST_ITEMS))
     val all = read(null)
-    state.value = all
+    state.value = correct(all)
     return all.version != null
 }
