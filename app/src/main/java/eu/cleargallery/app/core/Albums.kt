@@ -1,0 +1,88 @@
+package eu.cleargallery.app.core
+
+/** Where a folder is, whether it holds items yet or not. */
+data class FolderKey(val volume: String, val relativePath: String)
+
+val Folder.key: FolderKey get() = FolderKey(volume, relativePath)
+
+val MediaItem.folder: FolderKey get() = FolderKey(volume, relativePath)
+
+enum class Placement { MOVE, COPY }
+
+/** Why some items cannot be moved at all. */
+enum class MoveLimit { OTHER_APP, SEVERAL_VOLUMES }
+
+fun moveLimit(items: List<MediaItem>): MoveLimit? = when {
+    // Android lets no other app take files out of an app's own directories.
+    items.any { it.relativePath.startsWith("Android/", ignoreCase = true) } -> MoveLimit.OTHER_APP
+    items.distinctBy { it.volume }.size > 1 -> MoveLimit.SEVERAL_VOLUMES
+    else -> null
+}
+
+/** The folders [items] can be moved or copied to, in the order of [folders]. */
+fun targets(folders: List<Folder>, items: List<MediaItem>, placement: Placement): List<Folder> {
+    if (placement == Placement.MOVE && moveLimit(items) != null) return emptyList()
+    // The top directories Android accepts for all of the items.
+    val photos = items.any { it.kind == Kind.PHOTO }
+    val allowed = if (photos) listOf("DCIM", "Pictures") else listOf("DCIM", "Pictures", "Movies")
+    val possible = folders.filter { folder ->
+        val top = folder.relativePath.substringBefore('/')
+        allowed.any { it.equals(top, ignoreCase = true) }
+    }
+    if (placement == Placement.COPY) return possible
+
+    val volume = items.firstOrNull()?.volume
+    // The one folder that holds all of the items, if there is one.
+    val source = items.map { it.folder.comparable() }.distinct().singleOrNull()
+    return possible.filter { it.volume == volume && it.key.comparable() != source }
+}
+
+private const val PRIMARY_VOLUME = "external_primary"
+
+/** The folder for the album [name]: the existing one of that name, else a new one under Pictures. */
+fun newAlbum(name: String, items: List<MediaItem>, folders: List<Folder>): FolderKey {
+    val volume = items.map { it.volume }.distinct().singleOrNull() ?: PRIMARY_VOLUME
+    val album = FolderKey(volume, "Pictures/${name.trim()}/")
+    return folders.firstOrNull { it.key.comparable() == album.comparable() }?.key ?: album
+}
+
+/** Android tells paths apart without regard to case. */
+private fun FolderKey.comparable() = copy(relativePath = relativePath.lowercase())
+
+enum class NameProblem { EMPTY, INVALID, TOO_LONG, TAKEN }
+
+private const val MAX_NAME_BYTES = 200
+private const val FORBIDDEN = "/\\:*?\"<>|"
+
+/** What is wrong with [name] for an album, or for a file name without its extension. */
+fun nameProblem(name: String): NameProblem? {
+    val trimmed = name.trim()
+    return when {
+        trimmed.isEmpty() -> NameProblem.EMPTY
+        // A leading dot would hide it.
+        trimmed.startsWith('.') || trimmed.any { it in FORBIDDEN || it.isISOControl() } -> NameProblem.INVALID
+        trimmed.toByteArray().size > MAX_NAME_BYTES -> NameProblem.TOO_LONG
+        else -> null
+    }
+}
+
+/** [extension] with its dot, or empty. */
+data class FileName(val base: String, val extension: String)
+
+fun splitName(name: String): FileName {
+    // A dot at the start is part of the name.
+    val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+    return FileName(name.substring(0, dot), name.substring(dot))
+}
+
+/** What is wrong with renaming [item] to [base], keeping its extension. */
+fun renameProblem(item: MediaItem, base: String, library: List<MediaItem>): NameProblem? {
+    nameProblem(base)?.let { return it }
+    val name = base.trim() + splitName(item.name).extension
+    val folder = item.folder.comparable()
+    val taken = library.any {
+        // The name first: it rules out nearly every item without building anything.
+        it.name.equals(name, ignoreCase = true) && it.key != item.key && it.folder.comparable() == folder
+    }
+    return if (taken) NameProblem.TAKEN else null
+}
