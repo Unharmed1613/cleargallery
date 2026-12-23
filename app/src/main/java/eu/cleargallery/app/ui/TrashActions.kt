@@ -69,7 +69,7 @@ internal suspend fun moveInBatches(
     items: List<MediaItem>,
     trashed: Boolean,
     size: Int = 2000,
-    onFailure: (Exception) -> Unit = { Log.w(TAG, "Moving to or from the trash failed", it) },
+    onFailure: (Exception) -> Unit = { Log.w(TAG, "Moving to or from the trash failed: ${it.javaClass.simpleName}") },
     holds: suspend () -> Boolean = { true },
     inState: suspend (List<MediaItem>, Boolean) -> Set<ItemKey>,
     ask: suspend (List<MediaItem>) -> Boolean,
@@ -260,7 +260,7 @@ class TrashRequests(activity: ComponentActivity) : TrashAccess {
         try {
             MediaStore.getVersion(context)
         } catch (e: Exception) {
-            Log.w(TAG, "Reading the library version failed", e)
+            Log.w(TAG, "Reading the library version failed: ${e.javaClass.simpleName}")
             null
         }
     }
@@ -276,7 +276,7 @@ class TrashRequests(activity: ComponentActivity) : TrashAccess {
             pending.await { launcher.launch(intent) }
             true
         } catch (e: ActivityNotFoundException) {
-            Log.w(TAG, "No page for the media management access", e)
+            Log.w(TAG, "No page for the media management access: ${e.javaClass.simpleName}")
             false
         }
     }

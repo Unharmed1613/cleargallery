@@ -60,7 +60,7 @@ internal suspend fun changeInBatches(
     size: Int = 2000,
     holds: suspend () -> Boolean,
     onDone: (Int) -> Unit = {},
-    onFailure: (Exception) -> Unit = { Log.w(TAG, "Changing the library failed", it) },
+    onFailure: (Exception) -> Unit = { Log.w(TAG, "Changing the library failed: ${it.javaClass.simpleName}") },
     mayWrite: suspend (MediaItem) -> Boolean,
     ask: suspend (List<MediaItem>) -> Boolean,
     current: suspend (MediaItem) -> MediaItem,
@@ -132,7 +132,7 @@ internal fun makeChange(
     update: (Change) -> Boolean,
     nameNow: () -> String?,
     isFree: (name: String) -> Boolean,
-    onFailure: (Exception) -> Unit = { Log.w(TAG, "Renaming in two steps failed", it) },
+    onFailure: (Exception) -> Unit = { Log.w(TAG, "Renaming in two steps failed: ${it.javaClass.simpleName}") },
 ): Boolean {
     val (item, to, wanted) = change
     val staysThere = to == null || item.folder isSameAs to

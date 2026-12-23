@@ -24,7 +24,7 @@ class Hints(context: Context) {
     suspend fun mediaAccessOffered(): Boolean = try {
         store.data.first()[MEDIA_ACCESS_OFFERED] == true
     } catch (e: IOException) {
-        Log.w(TAG, "Reading the hints failed", e)
+        Log.w(TAG, "Reading the hints failed: ${e.javaClass.simpleName}")
         true
     }
 
@@ -32,7 +32,7 @@ class Hints(context: Context) {
         try {
             store.edit { it[MEDIA_ACCESS_OFFERED] = true }
         } catch (e: IOException) {
-            Log.w(TAG, "Storing the hints failed", e)
+            Log.w(TAG, "Storing the hints failed: ${e.javaClass.simpleName}")
         }
     }
 }

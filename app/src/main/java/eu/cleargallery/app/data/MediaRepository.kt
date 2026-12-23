@@ -115,7 +115,7 @@ class MediaRepository(
         library,
         scope,
         Dispatchers.IO.limitedParallelism(1),
-        onFailure = { Log.w(TAG, "Reading the library failed", it) },
+        onFailure = { Log.w(TAG, "Reading the library failed: ${it.javaClass.simpleName}") },
     )
 
     /** Null while nothing has been loaded yet. */
@@ -154,7 +154,7 @@ class MediaRepository(
     fun version(): String? = try {
         MediaStore.getVersion(context)
     } catch (e: Exception) {
-        Log.w(TAG, "Reading the library version failed", e)
+        Log.w(TAG, "Reading the library version failed: ${e.javaClass.simpleName}")
         null
     }
 
@@ -167,7 +167,7 @@ class MediaRepository(
         )
     } catch (e: Exception) {
         // A card can disappear between listing and asking. Then read without comparing.
-        Log.w(TAG, "Reading the library version failed", e)
+        Log.w(TAG, "Reading the library version failed: ${e.javaClass.simpleName}")
         null
     }
 

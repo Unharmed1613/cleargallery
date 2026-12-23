@@ -647,7 +647,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("GalleryViewModel", "Reading the trash failed", e)
+                Log.w("GalleryViewModel", "Reading the trash failed: ${e.javaClass.simpleName}")
                 Result.failure(e)
             }
             // Only what held for the whole read counts for the list.

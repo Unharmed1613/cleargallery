@@ -57,7 +57,9 @@ class Settings(
     private val store: DataStore<Preferences>,
     scope: CoroutineScope,
     private val retryMs: Long = RETRY_MS,
-    private val onFailure: (Exception) -> Unit = { Log.w(TAG, "Reading or storing the settings failed", it) },
+    private val onFailure: (Exception) -> Unit = {
+        Log.w(TAG, "Reading or storing the settings failed: ${it.javaClass.simpleName}")
+    },
 ) {
     private val preferences: Flow<Preferences> = flow {
         var known = false

@@ -130,7 +130,7 @@ class Favorites internal constructor(private val dao: FavoritesDao, private val 
         scope: CoroutineScope,
         items: List<MediaItem>,
         on: Boolean,
-        onFailure: (Exception) -> Unit = { Log.w(TAG, "Storing the favorites failed", it) },
+        onFailure: (Exception) -> Unit = { Log.w(TAG, "Storing the favorites failed: ${it.javaClass.simpleName}") },
     ): Job = scope.launch {
         try {
             set(items, on)
@@ -197,7 +197,7 @@ class Favorites internal constructor(private val dao: FavoritesDao, private val 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Matching the favorites failed", e)
+                Log.w(TAG, "Matching the favorites failed: ${e.javaClass.simpleName}")
             }
         }
     }
