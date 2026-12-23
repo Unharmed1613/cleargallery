@@ -89,7 +89,7 @@ import kotlinx.coroutines.withContext
 /** The size of the still picture that stands in for a video or for a photo that is being read. */
 internal const val STILL_PX = 1080
 
-/** How long a picture that took the place of a deleted one is safe from the rest of a double tap. */
+/** How long a picture that took the place of one that is gone is safe from the rest of a double tap. */
 private const val DOUBLE_TAP_MS = 500L
 
 private val BAR = Color(0x99000000)
@@ -136,11 +136,11 @@ class ViewerPosition(
         items.mapTo(deleted) { it.itemKey }
     }
 
-    /** The picture that took the place of a deleted one, and when. */
+    /** The picture that took the place of one that is gone, and when. */
     private var broughtUp: Pair<ItemKey, Long>? = null
 
     /**
-     * Whether the open picture has only just taken the place of a deleted one. A tap on Delete is then
+     * Whether the open picture has only just taken the place of one that is gone. A tap on Delete is then
      * still meant for the one before: nobody reacts to a new picture that fast.
      */
     fun isTooSoonToDelete(): Boolean =
@@ -194,7 +194,8 @@ class ViewerPosition(
             version = newVersion
             if (newVersion != null) lastKnown = newVersion
             pager.requestScrollToPage(page)
-            if (gone && currentKey in deleted) broughtUp = new[page].itemKey to clock()
+            // Whoever removed it: a read can show it gone before the deletion here is confirmed.
+            if (gone) broughtUp = new[page].itemKey to clock()
         }
         return true
     }

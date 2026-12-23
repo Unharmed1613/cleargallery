@@ -45,7 +45,7 @@ class ViewerPositionTest {
     }
 
     @Test fun aPictureThatIsGoneGivesWayToTheNextOne() = runTest {
-        val position = ViewerPosition(three, 1, "a")
+        val position = timed(three, page = 1)
         assertEquals(true, position.adopt(listOf(three[0], three[2]), complete = true, newVersion = "a"))
         assertEquals(3L, position.current?.id)
     }
@@ -93,7 +93,7 @@ class ViewerPositionTest {
     }
 
     @Test fun aPictureThatLeftTheLibraryDropsOutAndCanComeBack() = runTest {
-        val position = ViewerPosition(three, 1, "a")
+        val position = timed(three, page = 1)
         assertEquals(true, position.follow(library(three[0], three[2], stranger)))
         assertEquals(listOf(5L, 3L), position.items.map { it.id })
         assertEquals(3L, position.current?.id)
@@ -214,9 +214,16 @@ class ViewerPositionTest {
         assertEquals(false, position.isTooSoonToDelete())
     }
 
-    @Test fun aPictureThatWentWithoutBeingDeletedHereMeansNoWait() = runTest {
+    @Test fun aPictureThatGoesBeforeItsDeletionIsConfirmedMeansTheSameWait() = runTest {
         val position = timed(three)
+        // A read after Android's dialog was faster than the check.
         position.adopt(three.drop(1), complete = true, newVersion = "a")
+        assertEquals(true, position.isTooSoonToDelete())
+        now += 300
+        position.onDeleted(three.take(1))
+        position.adopt(three.drop(1), complete = true, newVersion = "a")
+        assertEquals(true, position.isTooSoonToDelete())
+        now += 200
         assertEquals(false, position.isTooSoonToDelete())
     }
 }

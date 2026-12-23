@@ -172,6 +172,14 @@ class LibraryReaderTest {
         assertEquals(listOf(1L, 2L, 3L), reader.ids())
     }
 
+    @Test fun afterAVeryLongReadTheRestIsTenSeconds() = runTest {
+        val reader = restingReader(3_600_000)
+        settled(9_999)
+        assertEquals(1, library.finished)
+        settled(1)
+        assertEquals(listOf(1L, 2L, 3L), reader.ids())
+    }
+
     @Test fun aRefreshEndsTheRest() = runTest {
         val reader = restingReader(3_000)
         settled(1_000)

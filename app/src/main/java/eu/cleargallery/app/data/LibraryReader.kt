@@ -25,6 +25,9 @@ private const val LONGEST_WAIT_MS = 2_000L
 /** The shortest pause between two reads that only follow changes of the library. */
 private const val SHORTEST_REST_MS = 500L
 
+/** The longest one. A read that was frozen in the background seems to have taken very long. */
+private const val LONGEST_REST_MS = 10_000L
+
 /** What [LibraryReader] needs from Android. */
 internal interface Library {
     /** Whether the app may read any photo or video. */
@@ -47,8 +50,8 @@ internal interface Library {
  * changed meanwhile: during steady changes a list would otherwise never be complete. Only another
  * access or library version stops a read, since its result would be worth nothing.
  *
- * Between two reads that only follow changes there is a rest as long as the read before took, so that a
- * long copy does not keep the phone reading all the time. [refresh] does not wait for its end.
+ * Between two reads that only follow changes there is a rest as long as the read before took, within
+ * limits, so that a long copy does not keep the phone reading all the time. [refresh] does not wait for its end.
  *
  * Everything here runs on [confined], which must do one thing at a time.
  */
@@ -164,7 +167,7 @@ internal class LibraryReader(
             // A read that was stopped does not get here.
             run = null
             val end = clock()
-            restUntil = end + (end - start).coerceAtLeast(SHORTEST_REST_MS)
+            restUntil = end + (end - start).coerceIn(SHORTEST_REST_MS, LONGEST_REST_MS)
             if (again) {
                 val atOnce = againAtOnce
                 again = false
