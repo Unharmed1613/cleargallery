@@ -3,4 +3,9 @@
     <style name="Theme.ClearGallery" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/page</item>
     </style>
+
+    <!-- Black from the first frame, like the single view itself. -->
+    <style name="Theme.ClearGallery.Open">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>

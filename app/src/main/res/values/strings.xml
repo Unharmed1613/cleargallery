@@ -59,6 +59,7 @@
         <item quantity="other">Skip forward %d seconds</item>
     </plurals>
     <string name="photo_error">This photo cannot be shown.</string>
+    <string name="file_error">This file cannot be shown.</string>
     <plurals name="items">
         <item quantity="one">%d item</item>
         <item quantity="other">%d items</item>

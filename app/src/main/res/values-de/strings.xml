@@ -57,6 +57,7 @@
         <item quantity="other">%d Sekunden vorspulen</item>
     </plurals>
     <string name="photo_error">Dieses Foto lässt sich nicht anzeigen.</string>
+    <string name="file_error">Diese Datei lässt sich nicht anzeigen.</string>
     <plurals name="items">
         <item quantity="one">%d Element</item>
         <item quantity="other">%d Elemente</item>

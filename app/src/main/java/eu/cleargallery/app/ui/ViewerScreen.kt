@@ -91,8 +91,8 @@ internal const val STILL_PX = 1080
 /** How long a picture that took the place of one that is gone is safe from the rest of a double tap. */
 private const val DOUBLE_TAP_MS = 500L
 
-private val BAR = Color(0x99000000)
-private val BAR_HEIGHT = 64.dp
+internal val BAR = Color(0x99000000)
+internal val BAR_HEIGHT = 64.dp
 
 /**
  * The pictures of the single view and the page that is open. Held by the ViewModel, so that turning the
@@ -320,9 +320,10 @@ private fun Viewer(
             }
             val description = "${if (item.kind == Kind.VIDEO) video else photo}, ${dateAndTime(item.takenAt)}"
             val toggle = { bars = !bars }
+            val media = remember(item) { item.page() }
             when (item.kind) {
-                Kind.PHOTO -> PhotoPage(item, away, description, toggle)
-                Kind.VIDEO -> VideoPage(item, model.video, bars, between, description, toggle)
+                Kind.PHOTO -> PhotoPage(media, away, description, toggle)
+                Kind.VIDEO -> VideoPage(media, model.video, bars, between, description, toggle)
             }
         }
 

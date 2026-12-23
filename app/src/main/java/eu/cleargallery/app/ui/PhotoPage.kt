@@ -37,8 +37,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import eu.cleargallery.app.R
-import eu.cleargallery.app.core.MediaItem
-import eu.cleargallery.app.data.uri
 import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -62,44 +60,45 @@ private const val MAX_SIDE = 4096
 
 /** A photo that zooms. Only the part on screen is decoded in full, so that any size fits in memory. */
 @Composable
-fun PhotoPage(item: MediaItem, away: Boolean, description: String, onTap: () -> Unit) {
+fun PhotoPage(media: PageMedia, away: Boolean, description: String, onTap: () -> Unit) {
     val zoomable = rememberZoomableState()
     // A page that was left starts over.
     LaunchedEffect(away) { if (away) zoomable.resetZoom(animationSpec = snap()) }
 
     // A file that was written again is read again.
-    key(item.modifiedAt) {
+    key(media.modifiedAt) {
         var inParts by remember { mutableStateOf(true) }
         if (inParts) {
-            TiledPhoto(item, zoomable, description, onTap) { inParts = false }
+            TiledPhoto(media, zoomable, description, onTap) { inParts = false }
         } else {
-            WholePhoto(item, zoomable, description, onTap)
+            WholePhoto(media, zoomable, description, onTap)
         }
     }
 }
 
 @Composable
 private fun TiledPhoto(
-    item: MediaItem,
+    media: PageMedia,
     zoomable: ZoomableState,
     description: String,
     onTap: () -> Unit,
     onUnsupported: () -> Unit,
 ) {
-    val thumbnails = LocalThumbnails.current
+    // Only the library has small pictures.
+    val thumbnails = if (media.item != null) LocalThumbnails.current else null
     // Taken once: another preview would be another source.
-    val preview = remember { thumbnails.cached(item)?.asImageBitmap() }
+    val preview = remember { media.item?.let { thumbnails?.cached(it) }?.asImageBitmap() }
     val failed by rememberUpdatedState(onUnsupported)
     val source = remember {
-        GuardedSource(SubSamplingImageSource.contentUri(item.uri(), preview)) {
-            Log.w(TAG, "A part of item ${item.id} cannot be read: ${it.javaClass.simpleName}")
+        GuardedSource(SubSamplingImageSource.contentUri(media.uri, preview)) {
+            Log.w(TAG, "A part of item ${media.id} cannot be read: ${it.javaClass.simpleName}")
             failed()
         }
     }
     val errors = remember {
         object : SubSamplingImageErrorReporter {
             override fun onImageLoadingFailed(e: IOException, imageSource: SubSamplingImageSource) {
-                Log.w(TAG, "Item ${item.id} cannot be read in parts: ${(e.cause ?: e).javaClass.simpleName}")
+                Log.w(TAG, "Item ${media.id} cannot be read in parts: ${(e.cause ?: e).javaClass.simpleName}")
                 failed()
             }
         }
@@ -107,7 +106,7 @@ private fun TiledPhoto(
     val image = rememberSubSamplingImageState(source, zoomable, errorReporter = errors)
 
     Box(Modifier.fillMaxSize()) {
-        if (preview == null && !image.isImageDisplayed) Still(item)
+        if (preview == null && !image.isImageDisplayed) Still(media)
         SubSamplingImage(
             state = image,
             contentDescription = description,
@@ -172,14 +171,14 @@ private class Decoded(val bitmap: Bitmap?)
 /** For what cannot be read in parts, such as a GIF, and for broken files. */
 @Composable
 private fun WholePhoto(
-    item: MediaItem,
+    media: PageMedia,
     zoomable: ZoomableState,
     description: String,
     onTap: () -> Unit,
 ) {
     val resolver = LocalContext.current.contentResolver
     val decoded by produceState<Decoded?>(null) {
-        value = Decoded(withContext(Dispatchers.IO) { decode(resolver, item) })
+        value = Decoded(withContext(Dispatchers.IO) { decode(resolver, media) })
     }
     val bitmap = decoded?.bitmap
     if (bitmap != null) {
@@ -197,7 +196,7 @@ private fun WholePhoto(
         contentAlignment = Alignment.Center,
     ) {
         if (decoded == null) {
-            Still(item)
+            Still(media)
         } else {
             Column(
                 Modifier.padding(32.dp),
@@ -217,22 +216,24 @@ private fun WholePhoto(
     }
 }
 
+/** The small picture until the large one is there. A file of another app has none and stays black. */
 @Composable
-private fun Still(item: MediaItem) {
+private fun Still(media: PageMedia) {
+    val item = media.item ?: return
     val bitmap = thumbnail(item, STILL_PX) ?: return
     Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
 }
 
 /** The whole picture, at most [MAX_SIDE] long. Null if the file is broken, gone or too much. */
-private fun decode(resolver: ContentResolver, item: MediaItem): Bitmap? = try {
-    ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, item.uri())) { decoder, info, _ ->
+private fun decode(resolver: ContentResolver, media: PageMedia): Bitmap? = try {
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, media.uri)) { decoder, info, _ ->
         val side = maxOf(info.size.width, info.size.height)
         if (side > MAX_SIDE) decoder.setTargetSampleSize((side + MAX_SIDE - 1) / MAX_SIDE)
     }
 } catch (e: Exception) {
-    Log.w(TAG, "Item ${item.id} cannot be decoded: ${e.javaClass.simpleName}")
+    Log.w(TAG, "Item ${media.id} cannot be decoded: ${e.javaClass.simpleName}")
     null
 } catch (e: OutOfMemoryError) {
-    Log.w(TAG, "Item ${item.id} is too large to decode")
+    Log.w(TAG, "Item ${media.id} is too large to decode")
     null
 }

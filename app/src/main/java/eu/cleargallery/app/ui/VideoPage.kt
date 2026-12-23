@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -51,17 +52,18 @@ import androidx.media3.ui.compose.material3.buttons.SeekBackButton
 import androidx.media3.ui.compose.material3.buttons.SeekForwardButton
 import androidx.media3.ui.compose.material3.indicator.ProgressSlider
 import eu.cleargallery.app.R
-import eu.cleargallery.app.core.MediaItem
-import eu.cleargallery.app.data.uri
 import eu.cleargallery.app.ui.theme.ClearGalleryTheme
 import androidx.media3.common.MediaItem as PlayerItem
+import androidx.media3.common.util.Log as PlayerLog
 
 private const val TAG = "VideoPlayback"
 
 /**
- * The one player of the app. Held by the ViewModel, so that a video goes on when the phone is turned.
+ * The one player of a single view. Held by the ViewModel, so that a video goes on when the phone is turned.
  * It exists only from the tap on play until the page of its video is left.
  */
+// media3 still calls the switch for its log unstable.
+@androidx.annotation.OptIn(UnstableApi::class)
 class VideoPlayback(private val context: Context) {
     var player by mutableStateOf<ExoPlayer?>(null)
         private set
@@ -74,9 +76,11 @@ class VideoPlayback(private val context: Context) {
     var playing by mutableStateOf(false)
         private set
 
-    fun play(item: MediaItem) {
+    fun play(media: PageMedia) {
         release()
-        itemId = item.id
+        itemId = media.id
+        // The player would log its errors with the address of the file, which can be one of another app.
+        PlayerLog.setLogStackTraces(false)
         player = ExoPlayer.Builder(context)
             // The app may not keep the phone awake; the screen stays on by itself while a video plays.
             .setWakeMode(C.WAKE_MODE_NONE)
@@ -90,14 +94,16 @@ class VideoPlayback(private val context: Context) {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        Log.w(TAG, "Item ${item.id} does not play: ${error.errorCodeName}")
+                        Log.w(TAG, "Item ${media.id} does not play: ${error.errorCodeName}")
                         // Qualified: a bare release() here would be the player's own.
                         this@VideoPlayback.release()
-                        itemId = item.id
+                        itemId = media.id
                         failed = true
                     }
                 })
-                setMediaItem(PlayerItem.fromUri(item.uri()))
+                // With a type, the player does not guess one from the address: one that ends like a
+                // streaming playlist would end the app, since there is no player for these in it.
+                setMediaItem(PlayerItem.Builder().setUri(media.uri).setMimeType(MimeTypes.VIDEO_UNKNOWN).build())
                 prepare()
                 play()
             }
@@ -129,14 +135,14 @@ class VideoPlayback(private val context: Context) {
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 fun VideoPage(
-    item: MediaItem,
+    media: PageMedia,
     playback: VideoPlayback,
     barsVisible: Boolean,
     controls: WindowInsets,
     description: String,
     onTap: () -> Unit,
 ) {
-    val started = playback.itemId == item.id
+    val started = playback.itemId == media.id
     val player = playback.player.takeIf { started }
     val tap = Modifier.clickable(interactionSource = null, indication = null, onClickLabel = null, onClick = onTap)
     Box(Modifier.fillMaxSize().then(tap), contentAlignment = Alignment.Center) {
@@ -199,16 +205,19 @@ fun VideoPage(
             )
 
             else -> {
-                val bitmap = thumbnail(item, STILL_PX)
+                val bitmap = media.item?.let { thumbnail(it, STILL_PX) }
                 if (bitmap != null) {
                     Image(bitmap.asImageBitmap(), description, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                } else if (media.item == null) {
+                    // There is no picture to carry the name.
+                    Box(Modifier.fillMaxSize().semantics { contentDescription = description })
                 }
                 Box(
                     Modifier
                         .size(72.dp)
                         .clip(CircleShape)
                         .background(Color(0x99000000))
-                        .clickable(role = Role.Button) { playback.play(item) },
+                        .clickable(role = Role.Button) { playback.play(media) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Image(
