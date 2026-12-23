@@ -39,6 +39,7 @@ import eu.cleargallery.app.data.Details
 import eu.cleargallery.app.data.coordinates
 import eu.cleargallery.app.data.mayReadPlace
 import eu.cleargallery.app.data.readDetails
+import eu.cleargallery.app.data.resolution
 import eu.cleargallery.app.ui.theme.LocalClearColors
 import java.text.NumberFormat
 
@@ -84,8 +85,9 @@ fun DetailsSheet(item: MediaItem, date: String, cardName: String?, onDismiss: ()
                 }.format(item.size / 1_000_000.0)
             }
             Detail(R.string.detail_size, stringResource(R.string.size_mb, megabytes))
-            if (item.width > 0 && item.height > 0) {
-                Detail(R.string.detail_resolution, "${item.width} × ${item.height}")
+            // Only the file says whether the picture is turned, so this row waits for it.
+            details?.let { resolution(item.width, item.height, it.sideways) }?.let {
+                Detail(R.string.detail_resolution, it)
             }
             if (item.kind == Kind.VIDEO && item.durationMs > 0) {
                 Detail(R.string.detail_duration, DateUtils.formatElapsedTime(item.durationMs / 1000))

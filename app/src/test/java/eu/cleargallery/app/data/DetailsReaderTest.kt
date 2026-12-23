@@ -22,6 +22,23 @@ class DetailsReaderTest {
     @Test fun numbersAreWrittenAsUsualInTheLanguage() =
         assertEquals("2,5 s · f/2,8 · 24 mm", exposureText(2.5, 2.8, null, 24.0, Locale.GERMANY))
 
+    private fun time(seconds: Double) = exposureText(seconds, null, null, null, Locale.US)
+
+    @Test fun aTimeCloseToAFractionIsWrittenAsOne() {
+        assertEquals("1/2 s", time(0.5))
+        assertEquals("1/3 s", time(1.0 / 3))
+        assertEquals("1/60 s", time(1.0 / 60))
+    }
+
+    @Test fun aTimeNoFractionComesCloseToIsWrittenInDecimals() {
+        assertEquals("0.3 s", time(0.3))
+        assertEquals("0.4 s", time(0.4))
+        assertEquals("0.6 s", time(0.6))
+        assertEquals("0.8 s", time(0.8))
+        assertEquals("1 s", time(1.0))
+        assertEquals("0,8 s", exposureText(0.8, null, null, null, Locale.GERMANY))
+    }
+
     @Test fun missingAndUselessValuesAreLeftOut() {
         assertEquals("ISO 400", exposureText(0.0, null, " 400 ", -1.0, Locale.US))
         assertNull(exposureText(null, 0.0, "0", Double.NaN, Locale.US))
@@ -41,4 +58,10 @@ class DetailsReaderTest {
 
     @Test fun coordinatesAreCopiedWithDotsInEveryLanguage() =
         assertEquals("52.516300, -13.377700", coordinates(52.5163, -13.3777))
+
+    @Test fun theResolutionIsThatOfThePictureAsItIsShown() {
+        assertEquals("1200 × 900", resolution(1200, 900, sideways = false))
+        assertEquals("900 × 1200", resolution(1200, 900, sideways = true))
+        assertNull(resolution(0, 900, sideways = false))
+    }
 }

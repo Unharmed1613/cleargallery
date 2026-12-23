@@ -20,8 +20,18 @@ import kotlinx.coroutines.withContext
 
 private const val TAG = "DetailsReader"
 
-/** What the file itself tells about an item. Null is what it does not tell, or may not be read. */
-data class Details(val camera: String?, val exposure: String?, val latitude: Double?, val longitude: Double?)
+/**
+ * What the file itself tells about an item. Null is what it does not tell, or may not be read.
+ * [sideways] says that the picture is stored turned by a quarter, so that it is shown with width and
+ * height the other way round.
+ */
+data class Details(
+    val camera: String?,
+    val exposure: String?,
+    val latitude: Double?,
+    val longitude: Double?,
+    val sideways: Boolean = false,
+)
 
 private val NONE = Details(null, null, null, null)
 
@@ -69,6 +79,7 @@ private fun photoDetails(context: Context, uri: Uri, locale: Locale): Details {
             ),
             latitude = place?.first,
             longitude = place?.second,
+            sideways = isSideways(exif.rotationDegrees),
         )
     }
 }
@@ -76,7 +87,17 @@ private fun photoDetails(context: Context, uri: Uri, locale: Locale): Details {
 private fun videoDetails(context: Context, uri: Uri): Details = MediaMetadataRetriever().use { retriever ->
     retriever.setDataSource(context, uri)
     val place = parsePlace(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LOCATION))
-    Details(null, null, place?.first, place?.second)
+    val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
+    Details(null, null, place?.first, place?.second, isSideways(rotation?.toIntOrNull() ?: 0))
+}
+
+private fun isSideways(degrees: Int) = degrees % 180 != 0
+
+/** Width × height as the picture is shown, from the stored ones. Null if they are unknown. */
+internal fun resolution(width: Int, height: Int, sideways: Boolean): String? = when {
+    width <= 0 || height <= 0 -> null
+    sideways -> "$height × $width"
+    else -> "$width × $height"
 }
 
 /** "Maker Model", with the maker only once where the model already starts with it. */
@@ -90,6 +111,16 @@ internal fun cameraName(make: String?, model: String?): String? {
     }
 }
 
+/** How far "1/n s" may be off the real time, as a share of it. */
+private const val FRACTION_TOLERANCE = 0.05
+
+/** "1/n s" where that is close to the time, decimals otherwise. */
+private fun timeText(seconds: Double, format: NumberFormat): String {
+    val parts = (1 / seconds).roundToInt()
+    val close = parts >= 2 && abs(1.0 / parts - seconds) <= seconds * FRACTION_TOLERANCE
+    return if (close) "1/$parts s" else "${format.format(seconds)} s"
+}
+
 /** Time, aperture, sensitivity and focal length, as far as they are known. Zero stands for unknown. */
 internal fun exposureText(
     seconds: Double?,
@@ -101,7 +132,7 @@ internal fun exposureText(
     val format = NumberFormat.getNumberInstance(locale).apply { maximumFractionDigits = 1 }
     fun known(value: Double?) = value?.takeIf { it > 0 && it.isFinite() }
     return listOfNotNull(
-        known(seconds)?.let { if (it < 1) "1/${(1 / it).roundToInt()} s" else "${format.format(it)} s" },
+        known(seconds)?.let { timeText(it, format) },
         known(aperture)?.let { "f/${format.format(it)}" },
         iso?.trim()?.takeUnless { it.isEmpty() || it == "0" }?.let { "ISO $it" },
         known(millimeters)?.let { "${format.format(it)} mm" },

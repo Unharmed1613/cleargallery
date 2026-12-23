@@ -1,12 +1,7 @@
 package eu.cleargallery.app.ui
 
-import android.content.ContentResolver
-import android.graphics.Bitmap
-import android.graphics.ImageDecoder
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,7 +40,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,19 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -82,29 +69,14 @@ import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.indexAfterChange
-import eu.cleargallery.app.data.uri
-import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import me.saket.telephoto.subsamplingimage.SubSamplingImage
-import me.saket.telephoto.subsamplingimage.SubSamplingImageErrorReporter
-import me.saket.telephoto.subsamplingimage.SubSamplingImageSource
-import me.saket.telephoto.subsamplingimage.rememberSubSamplingImageState
-import me.saket.telephoto.zoomable.ZoomableContentLocation
-import me.saket.telephoto.zoomable.ZoomableState
-import me.saket.telephoto.zoomable.rememberZoomableState
-import me.saket.telephoto.zoomable.zoomable
-
-private const val TAG = "Viewer"
 
 /** The size of the still picture that stands in for a video or for a photo that is being read. */
 internal const val STILL_PX = 1080
-
-/** No side of a photo that has to be decoded as a whole is longer than this. */
-private const val MAX_SIDE = 4096
 
 private val BAR = Color(0x99000000)
 private val BAR_HEIGHT = 64.dp
@@ -209,7 +181,10 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
     }
 
     var bars by rememberSaveable { mutableStateOf(true) }
-    var showDetails by rememberSaveable { mutableStateOf(false) }
+    // The item whose details are open. The sheet never goes over to another one.
+    var detailsOf by rememberSaveable { mutableStateOf<Long?>(null) }
+    val openId = position.current?.id
+    LaunchedEffect(openId) { if (openId != detailsOf) detailsOf = null }
     SystemBars(visible = bars)
 
     val activity = LocalActivity.current
@@ -289,16 +264,16 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                 BarAction(
                     icon = R.drawable.ic_info,
                     label = R.string.details,
-                    modifier = Modifier.weight(1f).clickable(role = Role.Button) { showDetails = true },
+                    modifier = Modifier.weight(1f).clickable(role = Role.Button) { detailsOf = item.id },
                 )
             }
         }
 
-        if (showDetails && item != null) {
+        if (item != null && item.id == detailsOf) {
             val folders by model.folders.collectAsStateWithLifecycle()
             key(item.id, item.modifiedAt) {
                 DetailsSheet(item, dateAndTime(item.takenAt), folders?.cardNames?.get(item.volume)) {
-                    showDetails = false
+                    detailsOf = null
                 }
             }
         }
@@ -318,7 +293,7 @@ private fun BarAction(icon: Int, label: Int, modifier: Modifier) {
 }
 
 @Composable
-private fun BarImage(icon: Int, description: String?) {
+internal fun BarImage(icon: Int, description: String?) {
     Image(painterResource(icon), description, Modifier.size(24.dp), colorFilter = ColorFilter.tint(Color.White))
 }
 
@@ -347,125 +322,4 @@ private fun SystemBars(visible: Boolean) {
         val bars = WindowInsetsCompat.Type.systemBars()
         if (visible) controller.show(bars) else controller.hide(bars)
     }
-}
-
-/** A photo that zooms. Only the part on screen is decoded in full, so that any size fits in memory. */
-@Composable
-private fun PhotoPage(item: MediaItem, away: Boolean, description: String, onTap: () -> Unit) {
-    val zoomable = rememberZoomableState()
-    // A page that was left starts over.
-    LaunchedEffect(away) { if (away) zoomable.resetZoom(animationSpec = snap()) }
-
-    // A file that was written again is read again.
-    key(item.modifiedAt) {
-        var inParts by remember { mutableStateOf(true) }
-        if (inParts) {
-            TiledPhoto(item, zoomable, description, onTap) { inParts = false }
-        } else {
-            WholePhoto(item, zoomable, description, onTap)
-        }
-    }
-}
-
-@Composable
-private fun TiledPhoto(
-    item: MediaItem,
-    zoomable: ZoomableState,
-    description: String,
-    onTap: () -> Unit,
-    onUnsupported: () -> Unit,
-) {
-    val thumbnails = LocalThumbnails.current
-    // Taken once: another preview would be another source.
-    val preview = remember { thumbnails.cached(item)?.asImageBitmap() }
-    val source = remember { SubSamplingImageSource.contentUri(item.uri(), preview) }
-    val failed by rememberUpdatedState(onUnsupported)
-    val errors = remember {
-        object : SubSamplingImageErrorReporter {
-            override fun onImageLoadingFailed(e: IOException, imageSource: SubSamplingImageSource) {
-                Log.w(TAG, "Item ${item.id} cannot be read in parts: ${e.javaClass.simpleName}")
-                failed()
-            }
-        }
-    }
-    val image = rememberSubSamplingImageState(source, zoomable, errorReporter = errors)
-
-    Box(Modifier.fillMaxSize()) {
-        if (preview == null && !image.isImageDisplayed) Still(item)
-        SubSamplingImage(
-            state = image,
-            contentDescription = description,
-            modifier = Modifier.fillMaxSize().zoomable(zoomable, onClick = { onTap() }),
-        )
-    }
-}
-
-private class Decoded(val bitmap: Bitmap?)
-
-/** For what cannot be read in parts, such as a GIF, and for broken files. */
-@Composable
-private fun WholePhoto(
-    item: MediaItem,
-    zoomable: ZoomableState,
-    description: String,
-    onTap: () -> Unit,
-) {
-    val resolver = LocalContext.current.contentResolver
-    val decoded by produceState<Decoded?>(null) {
-        value = Decoded(withContext(Dispatchers.IO) { decode(resolver, item) })
-    }
-    val bitmap = decoded?.bitmap
-    if (bitmap != null) {
-        LaunchedEffect(bitmap) {
-            val size = Size(bitmap.width.toFloat(), bitmap.height.toFloat())
-            zoomable.setContentLocation(ZoomableContentLocation.scaledInsideAndCenterAligned(size))
-        }
-        Box(Modifier.fillMaxSize().zoomable(zoomable, onClick = { onTap() })) {
-            Image(bitmap.asImageBitmap(), description, Modifier.fillMaxSize(), contentScale = ContentScale.Inside)
-        }
-        return
-    }
-    Box(
-        Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = onTap),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (decoded == null) {
-            Still(item)
-        } else {
-            Column(
-                Modifier.padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                BarImage(R.drawable.ic_photo, null)
-                Text(
-                    stringResource(R.string.photo_error),
-                    color = Color.White,
-                    style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.semantics { contentDescription = description },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun Still(item: MediaItem) {
-    val bitmap = thumbnail(item, STILL_PX) ?: return
-    Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-}
-
-/** The whole picture, at most [MAX_SIDE] long. Null if the file is broken, gone or too much. */
-private fun decode(resolver: ContentResolver, item: MediaItem): Bitmap? = try {
-    ImageDecoder.decodeBitmap(ImageDecoder.createSource(resolver, item.uri())) { decoder, info, _ ->
-        val side = maxOf(info.size.width, info.size.height)
-        if (side > MAX_SIDE) decoder.setTargetSampleSize((side + MAX_SIDE - 1) / MAX_SIDE)
-    }
-} catch (e: Exception) {
-    Log.w(TAG, "Item ${item.id} cannot be decoded: ${e.javaClass.simpleName}")
-    null
-} catch (e: OutOfMemoryError) {
-    Log.w(TAG, "Item ${item.id} is too large to decode")
-    null
 }
