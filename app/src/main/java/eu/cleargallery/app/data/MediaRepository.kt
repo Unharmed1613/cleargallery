@@ -10,12 +10,14 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.OperationCanceledException
 import android.provider.MediaStore
 import android.provider.MediaStore.Files.FileColumns
 import android.util.Log
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.effectiveDate
+import eu.cleargallery.app.core.timelineOrder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +73,10 @@ private val PROJECTION = arrayOf(
 
 private const val PHOTOS_AND_VIDEOS =
     "${FileColumns.MEDIA_TYPE} IN (${FileColumns.MEDIA_TYPE_IMAGE}, ${FileColumns.MEDIA_TYPE_VIDEO})"
+
+// The same rule as effectiveDate.
+private const val HAS_DATE_TAKEN = "${FileColumns.DATE_TAKEN} > 0"
+private const val NO_DATE_TAKEN = "(${FileColumns.DATE_TAKEN} IS NULL OR ${FileColumns.DATE_TAKEN} <= 0)"
 
 /**
  * Reads the photos and videos from MediaStore and follows its changes.
@@ -167,52 +173,45 @@ class MediaRepository(
         null
     }
 
-    /** All items, or only the [limit] newest by the date taken. */
+    /** All items, or only the [limit] newest by the date they are shown at. */
     private suspend fun queryItems(limit: Int?): List<MediaItem> {
-        val args = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, PHOTOS_AND_VIDEOS)
-            if (limit != null) {
-                putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(FileColumns.DATE_TAKEN))
-                putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
-                putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
-            }
-        }
-        return query(PROJECTION, args, ::itemReader)
+        if (limit == null) return query(PROJECTION, selection(PHOTOS_AND_VIDEOS), ::itemReader)
+        // MediaStore cannot sort by the effective date, so both kinds of date are asked for on their own.
+        val dated = query(PROJECTION, newest(HAS_DATE_TAKEN, FileColumns.DATE_TAKEN, limit), ::itemReader)
+        val undated = query(PROJECTION, newest(NO_DATE_TAKEN, FileColumns.DATE_MODIFIED, limit), ::itemReader)
+        return newestOf(dated, undated, limit)
     }
 
-    /**
-     * Runs a query off the main thread and cancels it with the coroutine. [reader] looks up the
-     * columns once and returns what reads the current row.
-     */
+    private fun selection(where: String) = Bundle().apply {
+        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, where)
+    }
+
+    private fun newest(where: String, column: String, limit: Int) =
+        selection("$PHOTOS_AND_VIDEOS AND $where").apply {
+            putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(column))
+            putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+            putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+        }
+
+    /** [reader] looks up the columns once and returns what reads the current row. */
     private suspend fun <T> query(
         projection: Array<String>,
         args: Bundle,
         reader: (Cursor) -> () -> T,
-    ): List<T> = coroutineScope {
+    ): List<T> {
         val signal = CancellationSignal()
-        val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                awaitCancellation()
-            } finally {
-                signal.cancel()
-            }
-        }
-        try {
-            withContext(Dispatchers.IO) {
-                val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-                val cursor = checkNotNull(resolver.query(uri, projection, args, signal)) { "No cursor from MediaStore" }
-                cursor.use {
-                    val read = reader(it)
-                    val rows = ArrayList<T>(it.count)
-                    while (it.moveToNext()) {
-                        signal.throwIfCanceled()
-                        rows += read()
-                    }
-                    rows
+        return cancellable(signal::cancel) {
+            val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            val cursor = checkNotNull(resolver.query(uri, projection, args, signal)) { "No cursor from MediaStore" }
+            cursor.use {
+                val read = reader(it)
+                val rows = ArrayList<T>(it.count)
+                while (it.moveToNext()) {
+                    signal.throwIfCanceled()
+                    rows += read()
                 }
+                rows
             }
-        } finally {
-            canceller.cancel()
         }
     }
 
@@ -245,6 +244,26 @@ class MediaRepository(
                 duration = cursor.getLong(duration),
             )
         }
+    }
+}
+
+/** Runs the blocking [block] off the main thread and calls [cancel] when the coroutine is cancelled meanwhile. */
+internal suspend fun <T> cancellable(cancel: () -> Unit, block: () -> T): T = coroutineScope {
+    val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            cancel()
+        }
+    }
+    try {
+        withContext(Dispatchers.IO) { block() }
+    } catch (e: OperationCanceledException) {
+        // A RuntimeException, which would fail a caller that was merely cancelled.
+        currentCoroutineContext().ensureActive()
+        throw e
+    } finally {
+        canceller.cancel()
     }
 }
 
@@ -283,6 +302,13 @@ internal data class LibraryStamp(val grant: Any?, val volumes: Map<String, Volum
 
 /** Whether a read that covers [covered] still holds at [now]. */
 internal fun isCurrent(now: LibraryStamp, covered: LibraryStamp?): Boolean = now.grant != null && now == covered
+
+/**
+ * The [limit] newest by effective date, out of the newest [dated] items by date taken and the newest
+ * [undated] ones by modification date.
+ */
+internal fun newestOf(dated: List<MediaItem>, undated: List<MediaItem>, limit: Int): List<MediaItem> =
+    (dated + undated).sortedWith(timelineOrder).take(limit)
 
 /**
  * Reads the library into [state]. While there is nothing to show yet, the newest items come first.

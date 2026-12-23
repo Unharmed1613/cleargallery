@@ -1,10 +1,18 @@
 package eu.cleargallery.app.data
 
+import android.os.OperationCanceledException
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.item
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,5 +115,41 @@ class MediaRepositoryTest {
 
         assertEquals(old, state.value)
         assertNull(empty.value)
+    }
+
+    @Test fun aRecentUndatedItemIsAmongTheNewestOfOlderDatedOnes() {
+        // Each list as its query returns it: the dated by date taken, the undated by modification date.
+        val dated = listOf(item(1, 3_000), item(2, 2_000), item(3, 1_000))
+        val undated = listOf(item(4, 9_000), item(5, 500))
+
+        assertEquals(listOf(4L, 1L, 2L), newestOf(dated, undated, limit = 3).map { it.id })
+    }
+
+    @Test fun newestItemsOfTheSameInstantComeWithTheHigherIdFirst() {
+        val merged = newestOf(listOf(item(1, 1_000), item(3, 1_000)), listOf(item(2, 1_000)), limit = 2)
+
+        assertEquals(listOf(3L, 2L), merged.map { it.id })
+    }
+
+    @Test fun cancellingTheCallerDuringAQueryEndsItAsCancelled() = runBlocking {
+        val started = CountDownLatch(1)
+        val signalled = CountDownLatch(1)
+
+        supervisorScope {
+            val caller = async(Dispatchers.Default) {
+                // Like a query of MediaStore: it throws once its signal is cancelled.
+                cancellable<Unit>(cancel = signalled::countDown) {
+                    started.countDown()
+                    check(signalled.await(5, TimeUnit.SECONDS)) { "Never signalled" }
+                    throw OperationCanceledException()
+                }
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            caller.cancel()
+
+            val failure = runCatching { caller.await() }.exceptionOrNull()
+
+            assertTrue("$failure", failure is CancellationException)
+        }
     }
 }
