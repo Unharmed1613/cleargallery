@@ -49,3 +49,43 @@ fun itemIndexAt(timeline: Timeline, row: Int, column: Int, clamp: Boolean): Int?
     if (column >= items.count && !clamp) return null
     return items.first + minOf(column, items.count - 1)
 }
+
+/**
+ * One swipe from [anchor] on, with [base] selected when it began. The library can change under the
+ * finger, so the anchor is an item and not a place in the timeline.
+ */
+class SwipeSelection(private val anchor: MediaItem, private var base: Set<Long>) {
+    private var timeline: Timeline? = null
+    private var last = -1
+
+    /**
+     * The selection with the finger on the item at [to] of [now], null if it stays as it is. What has
+     * vanished from a [complete] timeline is dropped. Walks the timeline once after each change of it.
+     */
+    fun moveTo(now: Timeline, to: Int, complete: Boolean): Set<Long>? {
+        val items = now.items
+        if (now !== timeline) {
+            if (timeline != null && complete) {
+                val before = base
+                base = items.mapNotNullTo(HashSet()) { item -> item.id.takeIf { it in before } }
+            }
+            timeline = now
+            last = -1
+        }
+        if (to == last) return null
+        last = to
+        val found = items.binarySearch(anchor, timelineOrder)
+        // Its date can have changed, which moves it elsewhere in the order.
+        val at = if (found >= 0) found else items.indexOfFirst { it.id == anchor.id }
+        if (at < 0) return null
+        val ids = object : AbstractList<Long>() {
+            override val size get() = items.size
+            override fun get(index: Int) = items[index].id
+        }
+        return dragSelection(base, ids, at, to)
+    }
+}
+
+/** The items of [items] with these numbers, newest first. Walks them all, so not for the main thread. */
+fun itemsWith(items: List<MediaItem>, ids: Set<Long>): List<MediaItem> =
+    items.filter { it.id in ids }.sortedWith(timelineOrder)

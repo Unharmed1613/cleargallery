@@ -87,4 +87,9 @@
         <item quantity="one">Höchstens %d Element lässt sich auf einmal teilen.</item>
         <item quantity="other">Höchstens %d Elemente lassen sich auf einmal teilen.</item>
     </plurals>
+    <string name="no_settings_page">Diese Seite gibt es auf diesem Gerät nicht.</string>
+    <plurals name="unchecked">
+        <item quantity="one">%d Element ließ sich nicht prüfen. Sieh unter „Gelöscht“ nach.</item>
+        <item quantity="other">%d Elemente ließen sich nicht prüfen. Sieh unter „Gelöscht“ nach.</item>
+    </plurals>
 </resources>

@@ -89,4 +89,9 @@
         <item quantity="one">You can share up to %d item at once.</item>
         <item quantity="other">You can share up to %d items at once.</item>
     </plurals>
+    <string name="no_settings_page">This device has no page for this.</string>
+    <plurals name="unchecked">
+        <item quantity="one">%d item could not be checked. Look in Trash.</item>
+        <item quantity="other">%d items could not be checked. Look in Trash.</item>
+    </plurals>
 </resources>

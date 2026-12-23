@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -76,12 +77,11 @@ import eu.cleargallery.app.core.Heading
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.Row as TimelineRow
+import eu.cleargallery.app.core.SwipeSelection
 import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.columnAt
-import eu.cleargallery.app.core.dragSelection
 import eu.cleargallery.app.core.headingFor
 import eu.cleargallery.app.core.itemIndexAt
-import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.ui.theme.LocalClearColors
 import java.time.Instant
@@ -177,7 +177,10 @@ fun MediaGrid(
     val select by rememberUpdatedState(onSelect)
     val selecting = selection.isNotEmpty()
 
-    LaunchedEffect(timeline, complete) {
+    // Again once a swipe is over, which may have brought back what had vanished during it.
+    val swipe = remember { mutableStateOf<Swipe?>(null) }
+    val swiping = swipe.value != null
+    LaunchedEffect(timeline, complete, swiping) {
         val before = selected
         if (!complete || before.isEmpty()) return@LaunchedEffect
         val kept = withContext(Dispatchers.Default) {
@@ -192,7 +195,8 @@ fun MediaGrid(
         val tilePx = ((constraints.maxWidth - (columns - 1) * gapPx) / columns).coerceAtLeast(1)
 
         LazyColumn(
-            Modifier.fillMaxSize().swipeSelection(timeline, columns, gapPx, listState, { selected }, { select(it) }),
+            Modifier.fillMaxSize()
+                .swipeSelection(swipe, timeline, complete, columns, gapPx, listState, { selected }, { select(it) }),
             state = listState,
             verticalArrangement = Arrangement.spacedBy(GAP),
         ) {
@@ -400,9 +404,10 @@ private val EDGE = 72.dp
 private val EDGE_SPEED = 1200.dp
 
 /** One swipe of a selection, from holding a tile until the finger is lifted. */
-private class Swipe(val anchor: MediaItem, val base: Set<Long>, val start: Offset) {
+private class Swipe(val selection: SwipeSelection, val start: Offset) {
     var at by mutableStateOf(start)
-    var last = -1
+
+    /** Whether the finger has gone further than a finger that is merely held. */
     var moved = false
 }
 
@@ -412,7 +417,9 @@ private class Swipe(val anchor: MediaItem, val base: Set<Long>, val start: Offse
  */
 @Composable
 private fun Modifier.swipeSelection(
+    held: MutableState<Swipe?>,
     timeline: Timeline,
+    complete: Boolean,
     columns: Int,
     gapPx: Int,
     listState: LazyListState,
@@ -420,10 +427,11 @@ private fun Modifier.swipeSelection(
     onSelect: (Set<Long>) -> Unit,
 ): Modifier {
     val current by rememberUpdatedState(timeline)
+    val isComplete by rememberUpdatedState(complete)
     val currentColumns by rememberUpdatedState(columns)
     val rtl by rememberUpdatedState(LocalLayoutDirection.current == LayoutDirection.Rtl)
     val haptic = LocalHapticFeedback.current
-    var swipe by remember { mutableStateOf<Swipe?>(null) }
+    var swipe by held
     var size by remember { mutableStateOf(IntSize.Zero) }
 
     fun itemAt(at: Offset, clamp: Boolean): Int? {
@@ -436,17 +444,7 @@ private fun Modifier.swipeSelection(
 
     fun update(swipe: Swipe) {
         val to = itemAt(swipe.at, clamp = true) ?: return
-        if (to == swipe.last) return
-        val items = current.items
-        // The timeline can have been built anew since the swipe began.
-        val anchor = items.binarySearch(swipe.anchor, timelineOrder)
-        if (anchor < 0) return
-        swipe.last = to
-        val ids = object : AbstractList<Long>() {
-            override val size get() = items.size
-            override fun get(index: Int) = items[index].id
-        }
-        onSelect(dragSelection(swipe.base, ids, anchor, to))
+        swipe.selection.moveTo(current, to, isComplete)?.let(onSelect)
     }
 
     val density = LocalDensity.current
@@ -477,19 +475,21 @@ private fun Modifier.swipeSelection(
             // A tap that stops a fling is not the start of a selection.
             if (listState.isScrollInProgress || !heldStill(down)) return@awaitEachGesture
             val start = itemAt(down.position, clamp = false) ?: return@awaitEachGesture
-            val held = Swipe(current.items[start], selection(), down.position)
+            val begun = Swipe(SwipeSelection(current.items[start], selection()), down.position)
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            update(held)
-            swipe = held
+            // Selects the held item itself.
+            update(begun)
+            swipe = begun
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
                     val finger = event.changes.find { it.id == down.id }
                     event.changes.forEach { it.consume() }
                     if (finger == null || !finger.pressed) break
-                    held.at = finger.position
-                    if ((held.at - held.start).getDistance() > viewConfiguration.touchSlop) held.moved = true
-                    update(held)
+                    begun.at = finger.position
+                    if ((begun.at - begun.start).getDistance() > viewConfiguration.touchSlop) begun.moved = true
+                    // A held finger that trembles selects nothing else, even if the grid moves under it.
+                    if (begun.moved) update(begun)
                 }
             } finally {
                 swipe = null

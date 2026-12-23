@@ -1,5 +1,6 @@
 package eu.cleargallery.app.ui
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
@@ -8,6 +9,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.MediaStore.Files.FileColumns
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -21,59 +23,112 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.StoredFile
 import eu.cleargallery.app.core.batches
+import eu.cleargallery.app.core.isStoredAs
 import eu.cleargallery.app.data.uri
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
  * What a move to the trash, or back, has achieved. [done] holds what MediaStore shows as moved,
- * [declined] says that the user refused a request, [failed] counts what could not be moved although
- * they did not. Items that were gone before are in neither.
+ * [declined] says that the user refused a request, [failed] counts what was not moved although they
+ * did not, and [unchecked] what they agreed to but what could not be looked up afterwards. Items that
+ * were gone before are in none of them.
  */
-data class TrashResult(val done: List<MediaItem>, val declined: Boolean, val failed: Int = 0)
+data class TrashResult(
+    val done: List<MediaItem>,
+    val declined: Boolean,
+    val failed: Int = 0,
+    val unchecked: Int = 0,
+)
+
+/** Before a check is tried a second time. */
+private const val RETRY_MS = 300L
 
 /**
- * Moves [items] batch by batch. [inState] tells which of a batch are in the trash or not, [ask]
- * puts the request to the user and tells whether they agreed. Their agreement alone proves nothing:
- * Android reports it also for files it then fails to move.
+ * Moves [items] batch by batch. [inState] tells what MediaStore has of a batch in the trash or
+ * outside it, [ask] puts the request to the user and tells whether they agreed. Their agreement alone
+ * proves nothing: Android reports it also for files it then fails to move. [holds] turns false once
+ * the numbers of the items can stand for other files.
  */
 internal suspend fun moveInBatches(
     items: List<MediaItem>,
     trashed: Boolean,
     size: Int = 2000,
     onFailure: (Exception) -> Unit = { Log.w(TAG, "Moving to or from the trash failed", it) },
-    inState: suspend (List<MediaItem>, Boolean) -> Set<Long>,
+    holds: suspend () -> Boolean = { true },
+    inState: suspend (List<MediaItem>, Boolean) -> List<StoredFile>,
     ask: suspend (List<MediaItem>) -> Boolean,
 ): TrashResult {
     val done = ArrayList<MediaItem>()
     var failed = 0
     val batches = batches(items, size)
+    fun after(index: Int) = batches.drop(index + 1).sumOf { it.size }
+
+    /** The numbers that are now where they were asked to be, null if that cannot be told. */
+    suspend fun moved(request: List<MediaItem>): Set<Long>? {
+        repeat(2) { attempt ->
+            try {
+                return inState(request, trashed).mapTo(HashSet()) { it.id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onFailure(e)
+                if (attempt == 0) delay(RETRY_MS)
+            }
+        }
+        return null
+    }
+
     for ((index, batch) in batches.withIndex()) {
         var request = batch
         try {
-            // What has vanished meanwhile is left out, so that it cannot spoil the batch.
-            val there = inState(batch, !trashed)
-            request = batch.filter { it.id in there }
+            // What has vanished meanwhile, or is another file by now, is left out.
+            val there = inState(batch, !trashed).associateBy { it.id }
+            request = batch.filter { item -> there[item.id]?.let(item::isStoredAs) == true }
             if (request.isEmpty()) continue
+            if (!holds()) {
+                failed += request.size + after(index)
+                break
+            }
             if (!ask(request)) return TrashResult(done, declined = true, failed = failed)
-            val moved = inState(request, trashed)
-            val confirmed = request.filter { it.id in moved }
-            done += confirmed
-            failed += request.size - confirmed.size
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             onFailure(e)
-            failed += request.size + batches.drop(index + 1).sumOf { it.size }
+            failed += request.size + after(index)
             break
         }
+        val moved = moved(request)
+        // Without a check nothing more is asked for.
+        if (moved == null || !holds()) {
+            return TrashResult(done, declined = false, failed = failed + after(index), unchecked = request.size)
+        }
+        val confirmed = request.filter { it.id in moved }
+        done += confirmed
+        failed += request.size - confirmed.size
     }
     return TrashResult(done, declined = false, failed = failed)
+}
+
+/** What moving to the trash needs from Android. */
+interface TrashAccess {
+    suspend fun setTrashed(items: List<MediaItem>, trashed: Boolean, holds: suspend () -> Boolean = { true }): TrashResult
+
+    /** Whether Android moves to the trash without asking. */
+    fun managesMedia(): Boolean
+
+    /**
+     * Opens Android's page for the media management access and returns once the user is back,
+     * whatever they chose there. False at once if the phone has no such page.
+     */
+    suspend fun openMediaAccessSettings(): Boolean
 }
 
 private const val TAG = "TrashRequests"
@@ -103,7 +158,7 @@ internal class PendingRequests : ViewModel() {
  * If the process ends while Android's screen is in front, Android still does what the user chose
  * there, the further batches are not asked for and nothing is reported.
  */
-class TrashRequests(activity: ComponentActivity) {
+class TrashRequests(activity: ComponentActivity) : TrashAccess {
     private val context: Context = activity.applicationContext
     private val pending = ViewModelProvider(activity)[PendingRequests::class.java]
 
@@ -126,49 +181,70 @@ class TrashRequests(activity: ComponentActivity) {
         })
     }
 
-    /** Call on the main thread. */
-    suspend fun setTrashed(items: List<MediaItem>, trashed: Boolean): TrashResult = pending.one.withLock {
-        moveInBatches(items, trashed, inState = ::inState) { batch ->
-            val request: PendingIntent =
-                MediaStore.createTrashRequest(context.contentResolver, batch.map { it.uri() }, trashed)
-            val launcher = checkNotNull(pending.trashLauncher) { "No activity" }
-            val result = pending.await { launcher.launch(IntentSenderRequest.Builder(request.intentSender).build()) }
-            result.resultCode == android.app.Activity.RESULT_OK
+    /** Works off the main thread and shows Android's dialog from it. */
+    override suspend fun setTrashed(
+        items: List<MediaItem>,
+        trashed: Boolean,
+        holds: suspend () -> Boolean,
+    ): TrashResult = pending.one.withLock {
+        withContext(Dispatchers.Default) {
+            moveInBatches(items, trashed, holds = holds, inState = ::inState) { batch ->
+                val request: PendingIntent =
+                    MediaStore.createTrashRequest(context.contentResolver, batch.map { it.uri() }, trashed)
+                val result = withContext(Dispatchers.Main.immediate) {
+                    val launcher = checkNotNull(pending.trashLauncher) { "No activity" }
+                    pending.await { launcher.launch(IntentSenderRequest.Builder(request.intentSender).build()) }
+                }
+                result.resultCode == Activity.RESULT_OK
+            }
         }
     }
 
-    /** Which of [items] exist and are in the trash, or exist and are not. */
-    private suspend fun inState(items: List<MediaItem>, trashed: Boolean): Set<Long> = withContext(Dispatchers.IO) {
-        val args = Bundle().apply {
-            putString(ContentResolver.QUERY_ARG_SQL_SELECTION, items.joinToString(",", "_id IN (", ")") { "${it.id}" })
-            putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
+    /** What MediaStore has of [items], either in the trash or outside it. */
+    private suspend fun inState(items: List<MediaItem>, trashed: Boolean): List<StoredFile> =
+        withContext(Dispatchers.IO) {
+            val args = Bundle().apply {
+                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, items.joinToString(",", "_id IN (", ")") { "${it.id}" })
+                putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, if (trashed) MediaStore.MATCH_ONLY else MediaStore.MATCH_EXCLUDE)
+            }
+            val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            val columns = arrayOf(
+                FileColumns._ID,
+                FileColumns.VOLUME_NAME,
+                FileColumns.RELATIVE_PATH,
+                FileColumns.DISPLAY_NAME,
+                FileColumns.SIZE,
+            )
+            val cursor = context.contentResolver.query(uri, columns, args, null)
+            checkNotNull(cursor) { "No cursor from MediaStore" }.use {
+                val found = ArrayList<StoredFile>(it.count)
+                while (it.moveToNext()) {
+                    // Missing values are read as the library reads them.
+                    found += StoredFile(
+                        id = it.getLong(0),
+                        volume = it.getString(1) ?: MediaStore.VOLUME_EXTERNAL_PRIMARY,
+                        relativePath = it.getString(2).orEmpty(),
+                        name = it.getString(3).orEmpty(),
+                        size = it.getLong(4),
+                    )
+                }
+                found
+            }
         }
-        val uri = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        val columns = arrayOf(MediaStore.Files.FileColumns._ID)
-        val cursor = context.contentResolver.query(uri, columns, args, null)
-        checkNotNull(cursor) { "No cursor from MediaStore" }.use {
-            val found = HashSet<Long>(it.count * 2)
-            while (it.moveToNext()) found += it.getLong(0)
-            found
-        }
-    }
 
-    /** Whether Android moves to the trash without asking. */
-    fun managesMedia(): Boolean =
+    override fun managesMedia(): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && MediaStore.canManageMedia(context)
 
-    /**
-     * Opens Android's page for the media management access and returns once the user is back,
-     * whatever they chose there. At once if the phone has no such page.
-     */
-    suspend fun openMediaAccessSettings(): Unit = pending.one.withLock {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val launcher = pending.settingsLauncher ?: return
+    override suspend fun openMediaAccessSettings(): Boolean = pending.one.withLock {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+        val launcher = pending.settingsLauncher ?: return false
         val intent = Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, "package:${context.packageName}".toUri())
         try {
             pending.await { launcher.launch(intent) }
+            true
         } catch (e: ActivityNotFoundException) {
             Log.w(TAG, "No page for the media management access", e)
+            false
         }
     }
 }

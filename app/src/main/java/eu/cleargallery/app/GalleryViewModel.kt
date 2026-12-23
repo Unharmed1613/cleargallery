@@ -26,20 +26,20 @@ import eu.cleargallery.app.core.Timeline
 import eu.cleargallery.app.core.buildTimeline
 import eu.cleargallery.app.core.daysLeft
 import eu.cleargallery.app.core.foldersOf
+import eu.cleargallery.app.core.isSameFile
+import eu.cleargallery.app.core.itemsWith
 import eu.cleargallery.app.core.namesByVolume
 import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.data.Hints
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.data.TrashedItem
 import eu.cleargallery.app.ui.GridPosition
-import eu.cleargallery.app.ui.TrashRequests
-import eu.cleargallery.app.ui.TrashResult
+import eu.cleargallery.app.ui.TrashAccess
 import eu.cleargallery.app.ui.VideoPlayback
 import eu.cleargallery.app.ui.ViewerPosition
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.cancellation.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -279,11 +279,6 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
 
     fun clearSelection() = select(emptySet())
 
-    /** Takes what has been moved out of the selection. The rest stays selected, also after an undo. */
-    private fun deselect(items: List<MediaItem>) {
-        if (selection.isNotEmpty()) select(selection - items.mapTo(HashSet()) { it.id })
-    }
-
     /** The timeline of the area on screen, null if there is none. */
     fun shownGrid(): GridModel? = when (tab.value) {
         Tab.TIMELINE -> timeline.value
@@ -304,105 +299,113 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
     }
 
     /**
-     * The items with these numbers as they are now, newest first. For each action anew: an item held
-     * from before a rename no longer finds its mark.
+     * What returns the items with these numbers as they are at this moment, newest first. For each
+     * action anew: an item held from before a rename no longer finds its mark.
      */
-    fun itemsNow(ids: Set<Long>): List<MediaItem> =
-        media.items.value?.items.orEmpty().filter { it.id in ids }.sortedWith(timelineOrder)
+    private fun picker(ids: Set<Long>): suspend () -> List<MediaItem> {
+        val list = media.items.value
+        return { withContext(Dispatchers.Default) { itemsWith(list?.items.orEmpty(), ids) } }
+    }
+
+    /** The selection, unless the numbers have changed their meaning since it was made. */
+    private fun selectionNow(): Set<Long> {
+        trasher.onLibrary(media.items.value?.version)
+        return selection
+    }
+
+    /** What returns [shown] as it is now, nothing if its number stands for another file. */
+    private fun picker(shown: MediaItem): suspend () -> List<MediaItem> {
+        trasher.onLibrary(media.items.value?.version)
+        val pick = picker(setOf(shown.id))
+        return { pick().filter { it.isSameFile(shown) } }
+    }
+
+    fun withSelection(use: (List<MediaItem>) -> Unit) {
+        val pick = picker(selectionNow())
+        viewModelScope.launch { use(pick()) }
+    }
+
+    fun withItem(shown: MediaItem, use: (MediaItem) -> Unit) {
+        val pick = picker(shown)
+        viewModelScope.launch { pick().firstOrNull()?.let(use) }
+    }
 
     /** Marks the selected items, or unmarks them if all of them are marked. */
     fun toggleFavorite() {
-        val items = itemsNow(selection)
+        val ids = selectionNow()
+        val pick = picker(ids)
         val marked = favoriteIds.value
-        setFavorite(items, !items.all { it.id in marked })
-        clearSelection()
+        viewModelScope.launch {
+            val items = pick()
+            val on = withContext(Dispatchers.Default) { !items.all { it.id in marked } }
+            setFavorite(items, on)
+            if (selection === ids) clearSelection()
+        }
     }
-
-    private val hints = Hints(application)
 
     /** The message about what has been moved, shown by whichever screen is in front. */
     val snackbar = SnackbarHostState()
-    private var message: Job? = null
-    private var deleting: Job? = null
 
-    /**
-     * The open offer of the media management access: true to open Android's page, false to delete
-     * right away, null to leave everything as it is.
-     */
-    var mediaOffer by mutableStateOf<CompletableDeferred<Boolean?>?>(null)
-        private set
+    private val hints = Hints(application)
 
-    /** Moves the items with these numbers to the trash. */
-    fun delete(ids: Set<Long>, requests: TrashRequests) {
-        if (deleting?.isActive == true) return
-        val items = itemsNow(ids)
-        if (items.isEmpty()) return
-        deleting = viewModelScope.launch {
-            if (!offerMediaAccess(requests)) return@launch
-            val result = requests.setTrashed(items, true)
-            if (result.done.isNotEmpty()) {
-                deselect(result.done)
-                media.refresh()
-            }
-            report(result, R.plurals.trashed, R.plurals.not_trashed) { restore(result.done, requests) }
-        }
+    private val trasher = TrashHolder(
+        scope = viewModelScope,
+        // Android 11 has no media management access.
+        canOffer = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+        offered = hints::mediaAccessOffered,
+        setOffered = hints::setMediaAccessOffered,
+        say = ::say,
+        deselect = ::deselect,
+        clearSelection = ::clearSelection,
+        changed = {
+            media.refresh()
+            if (trashOpen.value) loadTrash()
+        },
+    )
+
+    // Here, not at the top: the holder has to exist first.
+    init {
+        viewModelScope.launch { media.items.collect { trasher.onLibrary(it?.version) } }
     }
 
-    /** Brings [items] back from the trash. */
-    fun restore(items: List<MediaItem>, requests: TrashRequests) {
-        if (items.isEmpty()) return
-        viewModelScope.launch {
-            val result = requests.setTrashed(items, false)
-            if (result.done.isNotEmpty()) {
-                deselect(result.done)
-                media.refresh()
-                if (trashOpen.value) loadTrash()
-            }
-            report(result, null, R.plurals.not_restored, undo = null)
-        }
+    /** The open offer of the media management access, see [TrashHolder.offer]. */
+    val mediaOffer get() = trasher.offer
+
+    fun deleteSelection(access: TrashAccess) = trasher.delete(picker(selectionNow()), access)
+
+    fun delete(shown: MediaItem, access: TrashAccess) = trasher.delete(picker(shown), access)
+
+    /** Brings the selected items of the trash back. */
+    fun restoreSelection(access: TrashAccess) {
+        val items = trash.value?.grid?.timeline?.items.orEmpty()
+        val ids = selectionNow()
+        trasher.restore({ withContext(Dispatchers.Default) { itemsWith(items, ids) } }, access)
     }
 
-    fun openMediaAccessSettings(requests: TrashRequests) {
-        viewModelScope.launch { requests.openMediaAccessSettings() }
+    /** Takes what has been moved out of the selection. The rest stays selected, also after an undo. */
+    private suspend fun deselect(items: List<MediaItem>) {
+        val before = selection
+        if (before.isEmpty() || items.isEmpty()) return
+        val rest = withContext(Dispatchers.Default) { before - items.mapTo(HashSet()) { it.id } }
+        if (selection === before) select(rest)
     }
 
-    /** False if the user turned away, which leaves everything where it is. */
-    private suspend fun offerMediaAccess(requests: TrashRequests): Boolean {
-        val offered = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || requests.managesMedia()
-        if (offered || hints.mediaAccessOffered()) return true
-        hints.setMediaAccessOffered()
-        val answer = CompletableDeferred<Boolean?>()
-        mediaOffer = answer
-        val allow = try {
-            answer.await()
-        } finally {
-            mediaOffer = null
-        }
-        if (allow == true) requests.openMediaAccessSettings()
-        return allow != null
-    }
-
-    /** Says what has happened, as far as Android has confirmed it. */
-    private fun report(result: TrashResult, done: Int?, failed: Int, undo: (() -> Unit)?) {
+    /** Shows [message] and returns whether the user asked to undo. */
+    private suspend fun say(message: TrashMessage): Boolean {
         val resources = getApplication<Application>().resources
-        fun text(plural: Int, count: Int) = resources.getQuantityString(plural, count, count)
-        val moved = result.done.size
+        fun text(plural: Int, count: Int) =
+            if (count > 0) resources.getQuantityString(plural, count, count) else null
         val parts = listOfNotNull(
-            done?.takeIf { moved > 0 }?.let { text(it, moved) },
-            result.failed.takeIf { it > 0 }?.let { text(failed, it) },
+            text(R.plurals.trashed, if (message.restoring) 0 else message.done),
+            text(if (message.restoring) R.plurals.not_restored else R.plurals.not_trashed, message.failed),
+            text(R.plurals.unchecked, message.unchecked),
         )
-        if (parts.isEmpty()) return
-        val action = undo?.takeIf { moved > 0 }
-        // A newer message takes the place of the one before.
-        message?.cancel()
-        message = viewModelScope.launch {
-            val answer = snackbar.showSnackbar(
-                parts.joinToString("\n"),
-                actionLabel = action?.let { resources.getString(R.string.undo) },
-                duration = SnackbarDuration.Long,
-            )
-            if (answer == SnackbarResult.ActionPerformed) action?.invoke()
-        }
+        val answer = snackbar.showSnackbar(
+            parts.joinToString("\n"),
+            actionLabel = if (message.undo) resources.getString(R.string.undo) else null,
+            duration = SnackbarDuration.Long,
+        )
+        return answer == SnackbarResult.ActionPerformed
     }
 
     val trashOpen: StateFlow<Boolean> = saved.getStateFlow(TRASH, false)

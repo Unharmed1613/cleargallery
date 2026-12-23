@@ -1,0 +1,210 @@
+package eu.cleargallery.app
+
+import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.item
+import eu.cleargallery.app.ui.TrashAccess
+import eu.cleargallery.app.ui.TrashResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class TrashHolderTest {
+    private val two = listOf(item(1, 1000), item(2, 2000))
+
+    private class Access : TrashAccess {
+        val asked = mutableListOf<Pair<List<Long>, Boolean>>()
+        var manages = false
+        var opened = 0
+        var result: (List<MediaItem>) -> TrashResult = { TrashResult(it, declined = false) }
+
+        /** Set to keep a request waiting. */
+        var waiting: CompletableDeferred<Unit>? = null
+        var heldAfterwards: Boolean? = null
+
+        override suspend fun setTrashed(items: List<MediaItem>, trashed: Boolean, holds: suspend () -> Boolean): TrashResult {
+            asked += items.map { it.id } to trashed
+            waiting?.await()
+            heldAfterwards = holds()
+            return result(items)
+        }
+
+        override fun managesMedia() = manages
+
+        override suspend fun openMediaAccessSettings(): Boolean {
+            opened++
+            return true
+        }
+    }
+
+    private class Screen(scope: TestScope, canOffer: Boolean = true) {
+        var offered = false
+        val said = mutableListOf<TrashMessage>()
+
+        /** Completed with true when the user taps undo on the message of the same place in [said]. */
+        val taps = mutableListOf<CompletableDeferred<Boolean>>()
+        val deselected = mutableListOf<List<Long>>()
+        var cleared = 0
+        var changed = 0
+        val holder = TrashHolder(
+            scope = scope.backgroundScope,
+            canOffer = canOffer,
+            offered = { offered },
+            setOffered = { offered = true },
+            say = { message ->
+                said += message
+                CompletableDeferred<Boolean>().also { taps += it }.await()
+            },
+            deselect = { items -> deselected += items.map { it.id } },
+            clearSelection = { cleared++ },
+            changed = { changed++ },
+        )
+
+        fun delete(items: List<MediaItem>, access: Access) = holder.delete({ items }, access)
+
+        fun answer(allow: Boolean?) = checkNotNull(holder.offer.value) { "No offer" }.complete(allow)
+    }
+
+    private fun test(run: suspend TestScope.() -> Unit) = runTest(UnconfinedTestDispatcher()) { run() }
+
+    @Test fun theOfferComesOnlyOnce() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.delete(two, access)
+        assertEquals(emptyList<Any>(), access.asked)
+        screen.answer(false)
+        screen.delete(two, access)
+        assertNull(screen.holder.offer.value)
+        assertEquals(2, access.asked.size)
+    }
+
+    @Test fun notNowDeletesWithTheNormalRequest() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.delete(two, access)
+        screen.answer(false)
+        assertEquals(0, access.opened)
+        assertEquals(listOf(listOf(1L, 2L) to true), access.asked)
+    }
+
+    @Test fun allowingOpensThePageAndThenDeletes() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.delete(two, access)
+        screen.answer(true)
+        assertEquals(1, access.opened)
+        assertEquals(1, access.asked.size)
+    }
+
+    @Test fun turningAwayFromTheOfferDeletesNothing() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.delete(two, access)
+        screen.answer(null)
+        assertEquals(emptyList<Any>(), access.asked)
+        assertEquals(emptyList<TrashMessage>(), screen.said)
+        assertNull(screen.holder.offer.value)
+    }
+
+    @Test fun thereIsNoOfferOnAndroid11() = test {
+        val screen = Screen(this, canOffer = false)
+        val access = Access()
+        screen.delete(two, access)
+        assertNull(screen.holder.offer.value)
+        assertEquals(1, access.asked.size)
+    }
+
+    @Test fun thereIsNoOfferOnceTheAccessIsThere() = test {
+        val screen = Screen(this)
+        val access = Access().apply { manages = true }
+        screen.delete(two, access)
+        assertNull(screen.holder.offer.value)
+        assertEquals(1, access.asked.size)
+    }
+
+    @Test fun aSecondTapWhileOneIsRunningIsIgnored() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access().apply { waiting = CompletableDeferred() }
+        screen.delete(two, access)
+        screen.delete(two, access)
+        assertEquals(1, access.asked.size)
+    }
+
+    @Test fun undoRestoresExactlyWhatWasConfirmed() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access().apply { result = { TrashResult(it.take(1), declined = false, failed = 1) } }
+        screen.delete(two, access)
+        assertEquals(TrashMessage(restoring = false, done = 1, failed = 1, unchecked = 0, undo = true), screen.said.single())
+        assertEquals(listOf(listOf(1L)), screen.deselected)
+        access.result = { TrashResult(it, declined = false) }
+        screen.taps.single().complete(true)
+        assertEquals(listOf(1L) to false, access.asked.last())
+        // A restore that worked has nothing to say.
+        assertEquals(1, screen.said.size)
+        assertEquals(2, screen.changed)
+    }
+
+    @Test fun aDeclinedRequestSaysNothing() = test {
+        val screen = Screen(this).apply { offered = true }
+        screen.delete(two, Access().apply { result = { TrashResult(emptyList(), declined = true) } })
+        assertEquals(emptyList<TrashMessage>(), screen.said)
+        assertEquals(0, screen.changed)
+    }
+
+    @Test fun aFailedCheckIsSaidWithoutUndoAndReadsAgain() = test {
+        val screen = Screen(this).apply { offered = true }
+        screen.delete(two, Access().apply { result = { TrashResult(emptyList(), declined = false, unchecked = 2) } })
+        assertEquals(TrashMessage(restoring = false, done = 0, failed = 0, unchecked = 2, undo = false), screen.said.single())
+        assertEquals(1, screen.changed)
+    }
+
+    @Test fun newNumbersDropTheSelectionAndTheUndo() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access()
+        screen.holder.onLibrary("a")
+        screen.delete(two, access)
+        screen.holder.onLibrary("b")
+        assertEquals(1, screen.cleared)
+        screen.taps.single().complete(true)
+        assertEquals(1, access.asked.size)
+    }
+
+    @Test fun anUnknownVersionChangesNothing() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access()
+        screen.holder.onLibrary("a")
+        screen.delete(two, access)
+        screen.holder.onLibrary(null)
+        screen.holder.onLibrary("a")
+        assertEquals(0, screen.cleared)
+        screen.taps.single().complete(true)
+        assertEquals(2, access.asked.size)
+    }
+
+    @Test fun aWaitingRequestLearnsThatItsNumbersNoLongerHold() = test {
+        val screen = Screen(this).apply { offered = true }
+        val access = Access().apply { waiting = CompletableDeferred() }
+        screen.holder.onLibrary("a")
+        screen.delete(two, access)
+        screen.holder.onLibrary("b")
+        access.waiting!!.complete(Unit)
+        assertEquals(false, access.heldAfterwards)
+        // What was confirmed before cannot be undone by number any more.
+        assertEquals(false, screen.said.single().undo)
+    }
+
+    @Test fun newNumbersCloseTheOffer() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.holder.onLibrary("a")
+        screen.delete(two, access)
+        screen.holder.onLibrary("b")
+        assertNull(screen.holder.offer.value)
+        assertEquals(emptyList<Any>(), access.asked)
+    }
+}

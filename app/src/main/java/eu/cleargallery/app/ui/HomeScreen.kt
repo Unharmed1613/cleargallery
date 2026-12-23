@@ -48,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
@@ -74,6 +75,7 @@ import eu.cleargallery.app.Tab
 import eu.cleargallery.app.core.columnsFor
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.ui.theme.LocalClearColors
+import kotlinx.coroutines.launch
 
 private const val SOURCE_CODE = "https://github.com/Unharmed1613/cleargallery"
 
@@ -108,6 +110,9 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
 
     val selection = model.selection
     val selecting = selection.isNotEmpty()
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val noPage = stringResource(R.string.no_settings_page)
     // Declared after the one above, so that back ends the selection first.
     BackHandler(enabled = selecting) { model.clearSelection() }
 
@@ -123,7 +128,13 @@ fun HomeScreen(model: GalleryViewModel, access: Access, trash: TrashRequests) {
                     title,
                     onBack = if (openFolder == null) null else model::closeFolder,
                     onTrash = model::openTrash,
-                    onMediaAccess = { model.openMediaAccessSettings(trash) },
+                    onMediaAccess = {
+                        scope.launch {
+                            if (!trash.openMediaAccessSettings()) {
+                                Toast.makeText(context, noPage, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
                 )
             }
         },
@@ -335,21 +346,29 @@ private fun ActionBar(model: GalleryViewModel, trash: TrashRequests) {
     val marked = remember(selection, favorites) { selection.all { it in favorites } }
     NavigationBar(containerColor = colors.raised) {
         BarButton(R.drawable.ic_share, R.string.share) {
-            context.share(selection.size) { model.itemsNow(selection) }
+            if (!context.tooManyToShare(selection.size)) model.withSelection(context::share)
         }
         BarButton(if (marked) R.drawable.ic_heart else R.drawable.ic_heart_outline, R.string.favorite) {
             model.toggleFavorite()
         }
-        BarButton(R.drawable.ic_delete, R.string.delete) { model.delete(selection, trash) }
+        BarButton(R.drawable.ic_delete, R.string.delete) { model.deleteSelection(trash) }
     }
 }
 
 @Composable
-internal fun RowScope.BarButton(icon: Int, label: Int, onClick: () -> Unit) {
+internal fun RowScope.BarButton(
+    icon: Int,
+    label: Int,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
     val colors = LocalClearColors.current
     NavigationBarItem(
         selected = false,
         onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
         icon = {
             Image(
                 painterResource(icon),

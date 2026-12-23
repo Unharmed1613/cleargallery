@@ -248,9 +248,9 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                 )
                 if (item.kind == Kind.PHOTO) {
                     OverflowMenu {
-                        position.current?.let { open -> model.itemsNow(setOf(open.id)).firstOrNull() }
-                            ?.takeIf { it.kind == Kind.PHOTO }
-                            ?.let(context::useAs)
+                        position.current?.let { open ->
+                            model.withItem(open) { if (it.kind == Kind.PHOTO) context.useAs(it) }
+                        }
                     }
                 }
             }
@@ -269,7 +269,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     label = R.string.share,
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) {
                         model.video.pause()
-                        position.current?.let { open -> context.share(1) { model.itemsNow(setOf(open.id)) } }
+                        position.current?.let { open -> model.withItem(open) { context.share(listOf(it)) } }
                     },
                 )
                 BarAction(
@@ -290,7 +290,7 @@ private fun Viewer(model: GalleryViewModel, position: ViewerPosition, grid: Grid
                     label = R.string.delete,
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) {
                         model.video.pause()
-                        position.current?.let { model.delete(setOf(it.id), trash) }
+                        position.current?.let { model.delete(it, trash) }
                     },
                 )
             }

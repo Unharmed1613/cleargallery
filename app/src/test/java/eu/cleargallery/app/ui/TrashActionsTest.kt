@@ -1,15 +1,19 @@
 package eu.cleargallery.app.ui
 
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.StoredFile
 import eu.cleargallery.app.core.item
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TrashActionsTest {
-    /** The library as MediaStore would have it: which numbers exist and which of them are in the trash. */
+    /** The library as MediaStore would have it: which files exist and which of them are in the trash. */
     private class Library(count: Int) {
         val trashed = HashMap<Long, Boolean>().apply { for (id in 1L..count) put(id, false) }
+        val files = HashMap<Long, StoredFile>().apply {
+            for (id in 1L..count) item(id, id).let { put(id, StoredFile(id, it.volume, it.relativePath, it.name, it.size)) }
+        }
         val asked = mutableListOf<List<Long>>()
 
         /** What the user answers to the request with this number, from 0. */
@@ -18,15 +22,28 @@ class TrashActionsTest {
         /** Numbers Android fails to move although the user agreed. */
         var stuck = emptySet<Long>()
 
+        /** How many of the checks after an agreed request fail. */
+        var brokenChecks = 0
+        var holds = true
+        private var agreed = false
+
         suspend fun move(items: List<MediaItem>, to: Boolean, size: Int = 3) = moveInBatches(
             items = items,
             trashed = to,
             size = size,
             onFailure = {},
-            inState = { batch, state -> batch.mapNotNullTo(HashSet()) { item -> item.id.takeIf { trashed[it] == state } } },
+            holds = { holds },
+            inState = { batch, state ->
+                if (state == to && agreed && brokenChecks > 0) {
+                    brokenChecks--
+                    throw IllegalStateException()
+                }
+                batch.mapNotNull { item -> files[item.id].takeIf { trashed[item.id] == state } }
+            },
             ask = { batch ->
                 asked += batch.map { it.id }
                 answer(asked.lastIndex).also { yes ->
+                    agreed = yes
                     if (yes) batch.filter { it.id !in stuck }.forEach { trashed[it.id] = to }
                 }
             },
@@ -97,5 +114,44 @@ class TrashActionsTest {
         assertEquals(listOf<Long>(1, 2, 3), result.ids())
         assertEquals(false, result.declined)
         assertEquals(3, result.failed)
+    }
+
+    @Test fun aNumberThatIsNowAnotherFileIsNotAskedFor() = runTest {
+        val library = Library(3)
+        library.files[2] = library.files.getValue(2).copy(name = "another.jpg")
+        val result = library.move(items(1, 2, 3), true)
+        assertEquals(listOf(listOf(1L, 3L)), library.asked)
+        assertEquals(listOf<Long>(1, 3), result.ids())
+    }
+
+    @Test fun aCheckThatFailsOnceIsRepeated() = runTest {
+        val library = Library(3).apply { brokenChecks = 1 }
+        val result = library.move(items(1, 2, 3), true)
+        assertEquals(listOf<Long>(1, 2, 3), result.ids())
+        assertEquals(0, result.unchecked)
+    }
+
+    @Test fun whatCannotBeCheckedIsSaidToBeUncheckedAndNothingMoreIsAsked() = runTest {
+        val library = Library(6).apply { brokenChecks = 2 }
+        val result = library.move(items(1, 2, 3, 4, 5, 6), true)
+        assertEquals(1, library.asked.size)
+        assertEquals(emptyList<Long>(), result.ids())
+        assertEquals(3, result.unchecked)
+        assertEquals(3, result.failed)
+    }
+
+    @Test fun onceTheNumbersNoLongerHoldNothingIsAsked() = runTest {
+        val library = Library(3).apply { holds = false }
+        val result = library.move(items(1, 2, 3), true)
+        assertEquals(emptyList<List<Long>>(), library.asked)
+        assertEquals(3, result.failed)
+    }
+
+    @Test fun numbersThatChangeWhileAndroidAsksProveNothing() = runTest {
+        val library = Library(3)
+        library.answer = { library.holds = false; true }
+        val result = library.move(items(1, 2, 3), true)
+        assertEquals(emptyList<Long>(), result.ids())
+        assertEquals(3, result.unchecked)
     }
 }

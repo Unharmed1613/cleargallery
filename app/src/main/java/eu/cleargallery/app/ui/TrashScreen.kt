@@ -33,11 +33,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -93,13 +95,15 @@ fun TrashScreen(model: GalleryViewModel, requests: TrashRequests) {
                 }
             },
             bottomBar = {
-                if (selecting) {
-                    NavigationBar(containerColor = colors.raised) {
-                        BarButton(R.drawable.ic_restore, R.string.restore) {
-                            val items = grid?.timeline?.items.orEmpty().filter { it.id in selection }
-                            model.restore(items, requests)
-                        }
-                    }
+                // Always there, unseen without a selection: a bar that appears under a finger would make
+                // the grid shorter and move other items under it.
+                NavigationBar(containerColor = if (selecting) colors.raised else colors.page) {
+                    BarButton(
+                        R.drawable.ic_restore,
+                        R.string.restore,
+                        modifier = if (selecting) Modifier else Modifier.alpha(0f).clearAndSetSemantics {},
+                        enabled = selecting,
+                    ) { model.restoreSelection(requests) }
                 }
             },
             snackbarHost = { MessageHost(model.snackbar) },
@@ -183,7 +187,8 @@ fun MessageHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
 /** Offers, once, to let Android delete without asking each time. */
 @Composable
 fun MediaAccessOffer(model: GalleryViewModel) {
-    val offer = model.mediaOffer ?: return
+    val open by model.mediaOffer.collectAsStateWithLifecycle()
+    val offer = open ?: return
     AlertDialog(
         // Turning away from the question leaves the items where they are.
         onDismissRequest = { offer.complete(null) },

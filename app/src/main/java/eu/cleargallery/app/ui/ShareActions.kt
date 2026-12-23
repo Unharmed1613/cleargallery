@@ -46,17 +46,17 @@ fun useAsIntent(item: MediaItem): Intent {
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }
 
-/**
- * Opens Android's share sheet, or says that these are too many. [count] is how many are meant, so
- * that too many are not even collected.
- */
-internal fun Context.share(count: Int, collect: () -> List<MediaItem>) {
-    if (count > SHARE_LIMIT) {
-        Toast.makeText(this, resources.getQuantityString(R.plurals.share_limit, SHARE_LIMIT, SHARE_LIMIT), Toast.LENGTH_LONG).show()
-        return
-    }
-    val items = collect()
-    if (items.isEmpty()) return
+/** Says so if [count] items are too many to share, before they are even collected. */
+internal fun Context.tooManyToShare(count: Int): Boolean {
+    if (count <= SHARE_LIMIT) return false
+    val hint = resources.getQuantityString(R.plurals.share_limit, SHARE_LIMIT, SHARE_LIMIT)
+    Toast.makeText(this, hint, Toast.LENGTH_LONG).show()
+    return true
+}
+
+/** Opens Android's share sheet. */
+internal fun Context.share(items: List<MediaItem>) {
+    if (items.isEmpty() || tooManyToShare(items.size)) return
     startActivity(Intent.createChooser(shareIntent(items), null))
 }
 

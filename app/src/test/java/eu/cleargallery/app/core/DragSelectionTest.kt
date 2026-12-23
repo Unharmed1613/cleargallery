@@ -25,23 +25,14 @@ class DragSelectionTest {
         assertEquals(setOf<Long>(3, 4), base)
     }
 
-    // Removing a list from a set can cost the product of both sizes. Measured, not asserted: a busy
-    // machine must not fail the build.
+    // Removing a list from a set can cost the product of both sizes, which would take minutes here.
     @Test fun fiftyThousandItems() {
         val many = List(50_000) { it.toLong() }
         val all = many.toHashSet()
-        fun measure(what: String, expected: Int, run: () -> Set<Long>) {
-            repeat(20) { run() }
-            val start = System.nanoTime()
-            var result = emptySet<Long>()
-            repeat(50) { result = run() }
-            println("dragSelection, 50000 items, $what: %.2f ms per call".format((System.nanoTime() - start) / 50 / 1e6))
-            assertEquals(expected, result.size)
-        }
-        measure("nothing selected, range of 100", 100) { dragSelection(emptySet(), many, 0, 99) }
-        measure("nothing selected, range of all", 50_000) { dragSelection(emptySet(), many, 0, 49_999) }
-        measure("all selected, deselect 100", 49_900) { dragSelection(all, many, 0, 99) }
-        measure("all selected, deselect all but one", 0) { dragSelection(all, many, 0, 49_999) }
+        assertEquals(100, dragSelection(emptySet(), many, 0, 99).size)
+        assertEquals(50_000, dragSelection(emptySet(), many, 0, 49_999).size)
+        assertEquals(49_900, dragSelection(all, many, 0, 99).size)
+        assertEquals(0, dragSelection(all, many, 0, 49_999).size)
     }
 
     // Four tiles of 100 px with 2 px between them: 406 px.
