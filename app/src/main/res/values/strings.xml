@@ -121,7 +121,7 @@
     <string name="cancel">Cancel</string>
     <string name="name_invalid">A name cannot start with a dot or contain / \\ : * ? \" &lt; &gt; |</string>
     <string name="name_too_long">This name is too long.</string>
-    <string name="move_other_app">Some of these items belong to another app. Android only lets you copy them.</string>
+    <string name="move_other_app">Android only lets you copy items that belong to other apps.</string>
     <string name="move_several_volumes">These items are on different storage. They can only be copied together.</string>
     <string name="progress">%1$d of %2$d</string>
     <plurals name="moved">

@@ -119,7 +119,7 @@
     <string name="cancel">Abbrechen</string>
     <string name="name_invalid">Ein Name darf nicht mit einem Punkt beginnen und / \\ : * ? \" &lt; &gt; | nicht enthalten.</string>
     <string name="name_too_long">Dieser Name ist zu lang.</string>
-    <string name="move_other_app">Einige dieser Elemente gehören einer anderen App. Android erlaubt nur, sie zu kopieren.</string>
+    <string name="move_other_app">Elemente, die anderen Apps gehören, lassen sich unter Android nur kopieren.</string>
     <string name="move_several_volumes">Diese Elemente liegen auf verschiedenen Speichern. Gemeinsam lassen sie sich nur kopieren.</string>
     <string name="progress">%1$d von %2$d</string>
     <plurals name="moved">
