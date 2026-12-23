@@ -39,5 +39,6 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         access = mediaAccess(this)
+        if (access != Access.NONE) (application as ClearGalleryApp).media.refresh()
     }
 }
