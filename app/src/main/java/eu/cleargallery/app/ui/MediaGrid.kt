@@ -350,7 +350,8 @@ private fun Tile(
             }
         }
         if (item.kind == Kind.VIDEO) {
-            Badge(Modifier.align(Alignment.BottomEnd)) {
+            // A badge of its own takes the whole lower edge of a small tile.
+            Badge(Modifier.align(if (badge == null) Alignment.BottomEnd else Alignment.TopEnd)) {
                 Symbol(R.drawable.ic_play)
                 // Unknown for a broken file.
                 if (item.durationMs > 0) {
