@@ -2,6 +2,7 @@ package eu.cleargallery.app
 
 import eu.cleargallery.app.core.Change
 import eu.cleargallery.app.core.FolderKey
+import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.item
 import eu.cleargallery.app.core.undone
@@ -163,6 +164,46 @@ class ChangeHolderTest {
         screen.taps.single().complete(true)
         assertEquals(0, applied)
         assertEquals(movedBack(done = 0, failed = 2, stale = true), screen.said.last())
+    }
+
+    @Test fun anUndoThatIsCancelledSaysWhatStayed() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.move((1L..5).map { item(it, it) }, access)
+        access.apply = { if (it.item.id == 2L) screen.holder.cancel(); true }
+        screen.taps.single().complete(true)
+        assertEquals(movedBack(done = 2, failed = 3), screen.said.last())
+    }
+
+    @Test fun anUndoThatIsDeclinedSaysWhatStayed() = test {
+        val screen = Screen(this)
+        val access = Access()
+        screen.move(two, access)
+        access.agrees = false
+        screen.taps.single().complete(true)
+        assertEquals(movedBack(done = 0, failed = 2), screen.said.last())
+    }
+
+    @Test fun whatAndroidWouldNotTakeBackHasNoUndo() = test {
+        val download = item(3, 3000, relativePath = "Download/")
+        for (items in listOf(listOf(download), two + download)) {
+            val screen = Screen(this)
+            screen.move(items, Access())
+            assertEquals(listOf<Message>(moved(items.size, undo = false)), screen.said)
+        }
+    }
+
+    @Test fun onlyWhatWasMovedDecidesAboutTheUndo() = test {
+        val screen = Screen(this)
+        val access = Access().apply { apply = { it.item.id != 3L } }
+        screen.move(two + item(3, 3000, relativePath = "Download/"), access)
+        assertEquals(listOf<Message>(moved(2, failed = 1)), screen.said)
+    }
+
+    @Test fun aVideoFromMoviesCanBeTakenBack() = test {
+        val screen = Screen(this)
+        screen.move(listOf(item(3, 3000, relativePath = "Movies/", kind = Kind.VIDEO)), Access())
+        assertEquals(listOf<Message>(moved(1)), screen.said)
     }
 
     @Test fun decliningSaysNothingAndKeepsTheSelection() = test {

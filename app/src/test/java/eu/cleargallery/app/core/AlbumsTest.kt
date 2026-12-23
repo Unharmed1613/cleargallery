@@ -1,7 +1,9 @@
 package eu.cleargallery.app.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val PRIMARY = "external_primary"
@@ -35,6 +37,16 @@ class AlbumsTest {
             listOf("Movies/X/", "DCIM/Camera/", "Pictures/A/", "Pictures/"),
             paths(everywhere, listOf(video)),
         )
+    }
+
+    @Test fun anItemCanOnlyGoBackWhereItsKindMayGo() {
+        fun back(path: String, kind: Kind) =
+            Change(item(1, 1_000, relativePath = path, kind = kind), FolderKey(CARD, "Pictures/A/"), "1.jpg").canBeUndone
+
+        for (path in listOf("DCIM/Camera/", "Pictures/", "pictures/A/")) for (kind in Kind.entries) assertTrue(back(path, kind))
+        assertTrue(back("Movies/X/", Kind.VIDEO))
+        assertFalse(back("Movies/X/", Kind.PHOTO))
+        for (path in listOf("Download/", "", WHATSAPP)) for (kind in Kind.entries) assertFalse(back(path, kind))
     }
 
     @Test fun aPhotoAmongVideosRulesOutMovies() {

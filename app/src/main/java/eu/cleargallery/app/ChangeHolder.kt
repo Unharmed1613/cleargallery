@@ -3,6 +3,7 @@ package eu.cleargallery.app
 import eu.cleargallery.app.core.Change
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.canBeUndone
 import eu.cleargallery.app.core.folder
 import eu.cleargallery.app.core.folderName
 import eu.cleargallery.app.core.isSameAs
@@ -110,7 +111,7 @@ class ChangeHolder(
         after(ChangeKind.MOVED_BACK, result, changes.size, album = null, version, access)
     }
 
-    /** Stops the running change. What is done by then stays, is said and can be undone. */
+    /** Stops the running change. What is done by then stays and is said. */
     fun cancel() {
         request?.cancel()
     }
@@ -151,12 +152,14 @@ class ChangeHolder(
         val back = kind == ChangeKind.MOVED_BACK
         if (!back && done.isNotEmpty()) deselect(withContext(worker) { done.map { it.item } })
         if (done.isNotEmpty() || !result.declined) changed()
-        // An undo is not tried again, so all that stayed is to be said.
-        val failed = if (back && result.stale) count - done.size else result.failed
+        // An undo is not offered again, so all that stayed is to be said, whatever stopped it.
+        val failed = if (back) count - done.size else result.failed
         // An undo that worked shows itself.
         val told = if (back) 0 else done.size
         if (told == 0 && failed == 0 && !result.stale) return
-        val undo = !back && done.isNotEmpty() && holds(version, access)
+        // All or nothing: an undo that must fail for some is not promised.
+        val undo = !back && done.isNotEmpty() && withContext(worker) { done.all { it.canBeUndone } } &&
+            holds(version, access)
         messenger.tell(ChangeMessage(kind, done.size, failed, album, undo, result.stale)) {
             scope.launch { changing.withLock { moveBack(done, version, access) } }
         }

@@ -21,6 +21,18 @@ fun Change.undone(): Change = Change(
     name = item.name,
 )
 
+/** Whether Android would take the item back to where it came from, which can be a folder like Download. */
+val Change.canBeUndone: Boolean get() = item.kind.mayGoTo(item.relativePath)
+
+private val PHOTO_TOPS = listOf("DCIM", "Pictures")
+private val VIDEO_TOPS = PHOTO_TOPS + "Movies"
+
+/** Whether Android lets an app put an item of this kind into the folder [relativePath]. */
+fun Kind.mayGoTo(relativePath: String): Boolean {
+    val top = relativePath.substringBefore('/')
+    return (if (this == Kind.PHOTO) PHOTO_TOPS else VIDEO_TOPS).any { it.equals(top, ignoreCase = true) }
+}
+
 enum class Placement { MOVE, COPY }
 
 /** Why some items cannot be moved at all. */
@@ -36,13 +48,9 @@ fun moveLimit(items: List<MediaItem>): MoveLimit? = when {
 /** The folders [items] can be moved or copied to, in the order of [folders]. */
 fun targets(folders: List<Folder>, items: List<MediaItem>, placement: Placement): List<Folder> {
     if (placement == Placement.MOVE && moveLimit(items) != null) return emptyList()
-    // The top directories Android accepts for all of the items.
-    val photos = items.any { it.kind == Kind.PHOTO }
-    val allowed = if (photos) listOf("DCIM", "Pictures") else listOf("DCIM", "Pictures", "Movies")
-    val possible = folders.filter { folder ->
-        val top = folder.relativePath.substringBefore('/')
-        allowed.any { it.equals(top, ignoreCase = true) }
-    }
+    // Where a photo may go, a video may go as well.
+    val strictest = if (items.any { it.kind == Kind.PHOTO }) Kind.PHOTO else Kind.VIDEO
+    val possible = folders.filter { strictest.mayGoTo(it.relativePath) }
     if (placement == Placement.COPY) return possible
 
     val first = items.firstOrNull()?.folder ?: return emptyList()
