@@ -103,3 +103,28 @@ fun vp8x(flags: Int) = riffChunk("VP8X", join(bytes(flags, 0, 0, 0), bytes(15, 0
 
 fun subBlocks(vararg blocks: ByteArray) = join(*blocks.map { join(bytes(it.size), it) }.toTypedArray(), bytes(0))
 fun extension(label: Int, vararg blocks: ByteArray) = join(bytes(0x21, label), subBlocks(*blocks))
+
+// Boxes: MP4 and HEIF
+
+fun be64(value: Long) = join(be32((value shr 32).toInt()), be32(value.toInt()))
+
+fun box(type: String, vararg parts: ByteArray) = join(*parts).let { join(be32(it.size + 8), ascii(type), it) }
+
+/** The same with a size of 64 bits. */
+fun largeBox(type: String, vararg parts: ByteArray) = join(*parts).let { join(be32(1), ascii(type), be64(it.size + 16L), it) }
+
+fun fullBox(type: String, version: Int, vararg parts: ByteArray) = box(type, bytes(version, 0, 0, 0), *parts)
+
+fun ftyp(brand: String) = box("ftyp", ascii(brand), be32(0), ascii(brand))
+
+/** A handler with a name, in `mdia` and `meta`. */
+fun hdlr(type: String, name: String) = fullBox("hdlr", 0, be32(0), ascii(type), ByteArray(12), ascii(name), bytes(0))
+
+fun isZero(bytes: ByteArray) = bytes.all { it == 0.toByte() }
+
+/** Runs [cleaner] on [data] in [file] and returns what is in the file afterwards. */
+fun cleanedInPlace(file: java.io.File, data: ByteArray, cleaner: (java.io.RandomAccessFile, () -> Unit) -> Unit): ByteArray {
+    file.writeBytes(data)
+    java.io.RandomAccessFile(file, "rw").use { cleaner(it) {} }
+    return file.readBytes()
+}

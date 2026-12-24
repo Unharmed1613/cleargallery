@@ -18,10 +18,7 @@ private const val EXIF_FLAG = 0x08
 private val frameData = setOf("ALPH", "VP8 ", "VP8L")
 private val pictureData = setOf("VP8 ", "VP8L")
 
-private class Chunk(val type: String, val size: Long) {
-    /** Chunks start at even positions. */
-    val padded get() = size + (size and 1)
-}
+private class Chunk(val type: String, val size: Long)
 
 // The size and the flags at the start are only known at the end, so this one goes back.
 internal fun cleanWebp(source: InputStream, target: RandomAccessFile, checkActive: () -> Unit) {

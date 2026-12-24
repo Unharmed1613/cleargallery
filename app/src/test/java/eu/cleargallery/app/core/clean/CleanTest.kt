@@ -25,7 +25,41 @@ class CleanTest {
     )
     private fun target() = File(folder.root, "target")
 
-    private fun ftyp(brand: String) = join(be32(24), ascii("ftyp$brand"), ByteArray(12))
+    private val mp4At = ftyp("isom").size + 8
+
+    /** A movie of one sample with a place next to it. */
+    private fun mp4(data: ByteArray) = join(
+        ftyp("isom"), box("mdat", data),
+        box(
+            "moov", fullBox("mvhd", 0, ByteArray(96)), box("udta", ascii(SECRET)),
+            box(
+                "trak", fullBox("tkhd", 0, ByteArray(80)),
+                box(
+                    "mdia", fullBox("mdhd", 0, ByteArray(20)), hdlr("vide", SECRET),
+                    box(
+                        "minf",
+                        box(
+                            "stbl", fullBox("stsd", 0, be32(1), box("avc1", ByteArray(78))),
+                            fullBox("stsc", 0, be32(1), be32(1), be32(1), be32(1)), fullBox("stsz", 0, be32(data.size), be32(1)),
+                            fullBox("stco", 0, be32(1), be32(mp4At)),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+
+    private fun heif(brand: String, type: String) = join(
+        ftyp(brand), box("mdat", ascii("data$SECRET")),
+        fullBox(
+            "meta", 0, fullBox("pitm", 0, be16(1)),
+            fullBox("iinf", 0, be16(2), fullBox("infe", 2, be16(1), be16(0), ascii(type)), fullBox("infe", 2, be16(2), be16(0), ascii("mime"))),
+            fullBox(
+                "iloc", 0, bytes(0x44, 0), be16(2), be16(1), be16(0), be16(1), be32(mp4At), be32(4),
+                be16(2), be16(0), be16(1), be32(mp4At + 4), be32(SECRET.length),
+            ),
+        ),
+    )
 
     @Test fun theFormatIsReadFromTheFirstBytes() {
         assertEquals(Format.JPEG, formatOf(jpeg()))
@@ -70,12 +104,25 @@ class CleanTest {
         }
     }
 
+    @Test fun videosAndHeifAreCleanedInTheTarget() {
+        val data = ByteArray(200_000) { (it * 7).toByte() }
+        for (file in listOf(mp4(data), heif("heic", "hvc1"), heif("avif", "av01"))) {
+            clean(ByteArrayInputStream(file), target())
+            val result = target().readBytes()
+            assertEquals(file.size, result.size)
+            assertArrayEquals(file.copyOf(mp4At + 4), result.copyOf(mp4At + 4))
+            assertFalse(SECRET in result)
+        }
+        clean(ByteArrayInputStream(mp4(data)), target())
+        assertArrayEquals(data, target().readBytes().copyOfRange(mp4At, mp4At + data.size))
+    }
+
     private fun refused(file: ByteArray) {
         assertThrows(NotCleanable::class.java) { clean(ByteArrayInputStream(file), target()) }
         assertFalse(target().exists())
     }
 
-    @Test fun whatIsUnknownOrNotSupportedLeavesNoTarget() {
+    @Test fun whatIsUnknownLeavesNoTarget() {
         refused(ascii("II*\u0000 a raw picture"))
         refused(ByteArray(0))
         refused(ftyp("heic"))
@@ -94,6 +141,7 @@ class CleanTest {
             png(IHDR, chunk("IDAT", ByteArray(500_000)), IEND),
             webp(riffChunk("VP8 ", ByteArray(500_000))),
             join(gif.copyOf(gif.size - 1), bytes(0x2C), ByteArray(9), bytes(2), subBlocks(*Array(2000) { ByteArray(255) }), bytes(0x3B)),
+            mp4(ByteArray(500_000)),
         )
         for (file in files) {
             var calls = 0

@@ -41,7 +41,8 @@ class NotCleanable(reason: String) : IOException(reason) // the reason never nam
 /**
  * Writes [source] without the metadata about where, when and with what it was made. The picture
  * itself is not encoded again. The color profile stays as it is, and it can name the maker of a
- * device. If it fails, [target] does not exist afterwards.
+ * device. In videos and HEIF, bytes that no table of the file names stay too, as nobody can tell what
+ * they are. If it fails, [target] does not exist afterwards.
  */
 fun clean(source: InputStream, target: File, checkActive: () -> Unit = {}) {
     var done = false
@@ -64,13 +65,28 @@ fun clean(source: InputStream, target: File, checkActive: () -> Unit = {}) {
             Format.PNG -> write(::cleanPng)
             Format.GIF -> write(::cleanGif)
             Format.WEBP -> RandomAccessFile(target, "rw").use { cleanWebp(input, it, checkActive) }
-            Format.HEIF, Format.AVIF, Format.MP4 -> throw NotCleanable("format not supported yet")
+            Format.HEIF, Format.AVIF -> copyAndClean(input, target, checkActive, ::cleanHeif)
+            Format.MP4 -> copyAndClean(input, target, checkActive, ::cleanMp4)
             null -> throw NotCleanable("unknown format")
         }
         done = true
     } finally {
         if (!done) target.delete()
     }
+}
+
+/** These formats name positions in the file, so it is copied whole and then emptied in place. */
+private fun copyAndClean(source: InputStream, target: File, checkActive: () -> Unit, cleaner: (RandomAccessFile, () -> Unit) -> Unit) {
+    FileOutputStream(target).use { output ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            checkActive()
+            val read = source.read(buffer)
+            if (read < 0) break
+            output.write(buffer, 0, read)
+        }
+    }
+    RandomAccessFile(target, "rw").use { cleaner(it, checkActive) }
 }
 
 /** A single segment or block other than image data is never larger than this. */
