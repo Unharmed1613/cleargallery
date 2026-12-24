@@ -18,7 +18,10 @@ fun smallSize(width: Int, height: Int): Pair<Int, Int>? {
     return scaled(width) to scaled(height)
 }
 
-/** A shrunk photo is not larger than this. */
+/**
+ * What a shrunk photo takes at most. Counted as well for one that turns out to keep its size, which is
+ * small in its measures.
+ */
 private const val SMALL_BYTES = 4L * 1024 * 1024
 
 /** The room the copy of [item] may take. [size] gives the size of the original. */

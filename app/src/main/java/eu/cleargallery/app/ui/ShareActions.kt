@@ -22,20 +22,40 @@ internal fun shareType(kinds: List<Kind>): String = when {
     else -> "*/*"
 }
 
+/**
+ * The type of a copy of this app, by the extension [sharedName] has given it, null if it is none of
+ * those. Asking the FileProvider would reach the file system, on the main thread.
+ */
+internal fun typeOfName(name: String): String? = when (name.substringAfterLast('.', "").lowercase()) {
+    "jpg", "jpeg" -> "image/jpeg"
+    "png" -> "image/png"
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "heic" -> "image/heic"
+    "heif" -> "image/heif"
+    "avif" -> "image/avif"
+    "mp4", "m4v" -> "video/mp4"
+    "mov" -> "video/quicktime"
+    "3gp" -> "video/3gpp"
+    "3g2" -> "video/3gpp2"
+    else -> null
+}
+
 /** The type of the intent: the one all files have, else one that covers the [kinds]. */
 internal fun commonType(kinds: List<Kind>, types: List<String?>): String =
     types.distinct().singleOrNull() ?: shareType(kinds)
 
-/**
- * Hands [items], at most 500, to the app the user picks, which may read them and nothing else.
- * [typeOfCopy] tells what a copy of this app is, which can differ from its item.
- */
-fun shareIntent(items: List<Shared>, typeOfCopy: (Uri) -> String?): Intent {
+/** Hands [items], at most 500, to the app the user picks, which may read them and nothing else. */
+fun shareIntent(items: List<Shared>): Intent {
     require(items.size in 1..SHARE_LIMIT) { "Cannot share ${items.size} items" }
     val uris = ArrayList<Uri>(items.map { it.uri.toUri() })
     val types = items.zip(uris) { shared, uri ->
-        // An item of the library goes out as it is.
-        if (uri.authority == MediaStore.AUTHORITY) shared.item.mimeType.ifEmpty { null } else typeOfCopy(uri)
+        // An item of the library goes out as it is, a copy can be of another type than its item.
+        if (uri.authority == MediaStore.AUTHORITY) {
+            shared.item.mimeType.ifEmpty { null }
+        } else {
+            typeOfName(uri.lastPathSegment.orEmpty())
+        }
     }
     val intent = if (uris.size == 1) {
         Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
@@ -72,7 +92,7 @@ internal fun Context.tooManyToShare(count: Int): Boolean {
 internal fun Context.share(items: List<MediaItem>) {
     if (items.isEmpty() || tooManyToShare(items.size)) return
     val unchanged = items.map { Shared(it, it.uri().toString()) }
-    startActivity(Intent.createChooser(shareIntent(unchanged, contentResolver::getType), null))
+    startActivity(Intent.createChooser(shareIntent(unchanged), null))
 }
 
 internal fun Context.useAs(item: MediaItem) {
