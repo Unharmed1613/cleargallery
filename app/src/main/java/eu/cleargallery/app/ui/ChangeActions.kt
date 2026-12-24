@@ -254,7 +254,10 @@ class ChangeRequests(
         return context.contentResolver.update(change.item.uri(), values, null) == 1
     }
 
-    /** [item] with the folder and name it has at this moment. Throws if Android does not show it. */
+    /**
+     * [item] with the folder and name it has at this moment. Throws if it is gone. Asked by its number, Android
+     * also shows an item in the trash: it is changed like any other and stays in the trash.
+     */
     private fun current(item: MediaItem): MediaItem {
         val columns = arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME)
         val row = context.contentResolver.query(item.uri(), columns, null, null, null)

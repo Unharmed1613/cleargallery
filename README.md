@@ -2,12 +2,16 @@
 
 A plain photo and video gallery for Android. No cloud, no account, no ads, no tracking.
 
-**Status:** version 1.0 is built, not yet released.
+**Status:** version 1.1 is built, not yet released.
 
 What it does:
 
 - Timeline of all photos and videos, with fast jumps to any month or year
 - Folders on the device, and video playback inside the app
+- Albums that are real folders: move or copy photos and videos into them, and rename files
+- Folders you do not want in the timeline can be hidden
+- Tile size by pinching
+- Opening photos and videos from other apps, such as a file manager
 - Favorites, and selecting many items with one swipe
 - Sharing, photo details, and deleting to Android's own trash with undo
 - No internet permission

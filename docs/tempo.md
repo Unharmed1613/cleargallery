@@ -93,3 +93,26 @@ Am Tempo wurde nichts geändert. Neu ist nur die Meldung `reportFullyDrawn()`.
 Für die Messungen hatte die App zusätzlich zwei Zeilen im Log (Dauer und Anzahl je Lesen, Zeitpunkt der ganzen Liste), ohne Dateinamen. Sie sind wieder entfernt; der gemessene Stand unterscheidet sich darin vom veröffentlichten.
 
 Nach den Messungen wurde noch die Videodauer auf den Kacheln geändert: Bei großer Schrift wird sie kleiner, statt in eine zweite Zeile zu brechen. Ihr Einfluss auf das Scrollen durch viele Videos wurde nicht gemessen; die 50.000 Testbilder enthalten keine Videos.
+
+## Version 1.1
+
+Gemessen in der Nacht zum 24.12.2026 mit derselben Methode und denselben 50.000 Bildern: Release-Build mit Debug-Schlüssel, Wegwerf-Emulator mit Android API 36 und 3072 MB, Medienverwaltung aus. Zwei weitere Emulatoren liefen mit, Prozessorlast 2 bis 53 %, nach dem Start des Emulators nie unter 4 GB freier Arbeitsspeicher. Alle Ziele sind erreicht.
+
+| Was | Ziel | Ergebnis |
+|---|---|---|
+| Kaltstart, nichts ausgeblendet, Median aus 10 | unter 1000 ms | 258 ms (228 bis 292 ms) |
+| Kaltstart, 20 Ordner ausgeblendet | unter 1000 ms | 256 ms (236 bis 278 ms) |
+| Kaltstart, die neuesten 200 alle ausgeblendet | unter 1000 ms | 408 ms (365 bis 488 ms) |
+| Verspätete Frames, Wischer bei 6 pro Zeile | höchstens 5 % | 0,9 / 0,0 / 0,0 % |
+| Verspätete Frames, Wischer bei 4 pro Zeile | höchstens 5 % | 0,9 / 0,0 / 0,5 % |
+| Rastergröße wechseln (10-mal mit zwei Fingern) | unter 300 ms | je Wechsel höchstens 54 bis 108 ms |
+| Speicher nach dem Wischen | unter 400 MB | 67 bis 139 MB |
+| 2.500 verschieben, zweite Nachfrage ablehnen | genau 2.000 verschoben, alle zurück | 2.000 verschoben und gemeldet, „Rückgängig“ holt alle zurück |
+
+Sind die neuesten 200 Bilder alle ausgeblendet, zeigt der erste, schnelle Lesevorgang nichts, und der Start wartet auf die ganze Liste. Eine erste Reihe dazu lief bei 45 % Prozessorlast kurz nach dem Verschieben von Dateien: Median 466 ms (377 bis 578 ms).
+
+800 Bilder zu verschieben dauert vom „Erlauben“ bis zur Meldung 12 bis 17 Sekunden (Debug-Build, drei Läufe). Vor der zusätzlichen Abfrage je Bild waren es 10 und 13,5 Sekunden; die Streuung ist zu groß, um daraus einen Unterschied abzulesen.
+
+Mehrere Fotos mit 154 bis 217 MB nacheinander aus einer anderen App geöffnet: Der Speicher richtet sich nach dem letzten Foto (bis 320 MB) und wächst nicht mit der Anzahl. Ohne „Zurück“ dazwischen waren es bis 465 MB. Android gibt ihn erst verzögert frei.
+
+Nicht gemessen: Sprünge am Griff, der Zeitpunkt der ganzen Liste und ein langsames Gerät.
