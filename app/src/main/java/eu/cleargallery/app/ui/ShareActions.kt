@@ -4,10 +4,13 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import android.widget.Toast
+import androidx.core.net.toUri
 import eu.cleargallery.app.R
 import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.data.Shared
 import eu.cleargallery.app.data.uri
 
 /** More cannot be handed over to another app reliably. */
@@ -19,17 +22,28 @@ internal fun shareType(kinds: List<Kind>): String = when {
     else -> "*/*"
 }
 
-/** Hands [items], at most 500, to the app the user picks, which may read them and nothing else. */
-fun shareIntent(items: List<MediaItem>): Intent {
+/** The type of the intent: the one all files have, else one that covers the [kinds]. */
+internal fun commonType(kinds: List<Kind>, types: List<String?>): String =
+    types.distinct().singleOrNull() ?: shareType(kinds)
+
+/**
+ * Hands [items], at most 500, to the app the user picks, which may read them and nothing else.
+ * [typeOfCopy] tells what a copy of this app is, which can differ from its item.
+ */
+fun shareIntent(items: List<Shared>, typeOfCopy: (Uri) -> String?): Intent {
     require(items.size in 1..SHARE_LIMIT) { "Cannot share ${items.size} items" }
-    val uris = ArrayList<Uri>(items.map { it.uri() })
+    val uris = ArrayList<Uri>(items.map { it.uri.toUri() })
+    val types = items.zip(uris) { shared, uri ->
+        // An item of the library goes out as it is.
+        if (uri.authority == MediaStore.AUTHORITY) shared.item.mimeType.ifEmpty { null } else typeOfCopy(uri)
+    }
     val intent = if (uris.size == 1) {
         Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
     } else {
         Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
     }
-    intent.type = shareType(items.map { it.kind })
-    // The right to read is granted for what the clip data names.
+    intent.type = commonType(items.map { it.item.kind }, types)
+    // The right to read is granted for what the clip data names, copies and items of the library alike.
     intent.clipData = ClipData.newRawUri(null, uris.first()).apply {
         uris.drop(1).forEach { addItem(ClipData.Item(it)) }
     }
@@ -57,7 +71,8 @@ internal fun Context.tooManyToShare(count: Int): Boolean {
 /** Opens Android's share sheet. */
 internal fun Context.share(items: List<MediaItem>) {
     if (items.isEmpty() || tooManyToShare(items.size)) return
-    startActivity(Intent.createChooser(shareIntent(items), null))
+    val unchanged = items.map { Shared(it, it.uri().toString()) }
+    startActivity(Intent.createChooser(shareIntent(unchanged, contentResolver::getType), null))
 }
 
 internal fun Context.useAs(item: MediaItem) {

@@ -144,6 +144,10 @@
         <item quantity="one">%d item could not be copied.</item>
         <item quantity="other">%d items could not be copied.</item>
     </plurals>
+    <plurals name="not_shared">
+        <item quantity="one">%d item could not be prepared.</item>
+        <item quantity="other">%d items could not be prepared.</item>
+    </plurals>
     <string name="rename">Rename</string>
     <string name="name_taken">This folder already has a file with this name.</string>
     <string name="not_renamed">The name could not be changed.</string>

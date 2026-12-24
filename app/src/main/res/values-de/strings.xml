@@ -142,6 +142,10 @@
         <item quantity="one">%d Element ließ sich nicht kopieren.</item>
         <item quantity="other">%d Elemente ließen sich nicht kopieren.</item>
     </plurals>
+    <plurals name="not_shared">
+        <item quantity="one">%d Element ließ sich nicht vorbereiten.</item>
+        <item quantity="other">%d Elemente ließen sich nicht vorbereiten.</item>
+    </plurals>
     <string name="rename">Umbenennen</string>
     <string name="name_taken">In diesem Ordner gibt es schon eine Datei mit diesem Namen.</string>
     <string name="not_renamed">Der Name ließ sich nicht ändern.</string>

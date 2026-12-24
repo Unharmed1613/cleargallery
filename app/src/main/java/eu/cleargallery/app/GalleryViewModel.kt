@@ -43,8 +43,10 @@ import eu.cleargallery.app.core.timelineOrder
 import eu.cleargallery.app.core.withoutHidden
 import eu.cleargallery.app.data.Hints
 import eu.cleargallery.app.data.MediaList
+import eu.cleargallery.app.data.Shared
 import eu.cleargallery.app.data.Thumbnails
 import eu.cleargallery.app.data.TrashedItem
+import eu.cleargallery.app.data.uri
 import eu.cleargallery.app.ui.ChangeAccess
 import eu.cleargallery.app.ui.GridPosition
 import eu.cleargallery.app.ui.TrashAccess
@@ -488,6 +490,15 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
 
     fun cancelChange() = changer.cancel()
 
+    /** Sharing, see [ShareHolder]. */
+    val shares: ShareHolder = ShareHolder(
+        scope = viewModelScope,
+        messenger = messenger,
+        version = ::liveVersion,
+        prepare = { items, options, holds, onDone -> app.shareWriter.prepare(items, options, holds, onDone) },
+        asIs = { Shared(it, it.uri().toString()) },
+    )
+
     /** The album sheet, see [AlbumChooser]. */
     val albums: AlbumChooser = AlbumChooser(
         scope = viewModelScope,
@@ -560,6 +571,7 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
             when (message) {
                 is TrashMessage -> textOf(message, resources)
                 is ChangeMessage -> textOf(message, resources)
+                is ShareMessage -> textOf(message, resources)
             },
             actionLabel = if (message.undo) resources.getString(R.string.undo) else null,
             duration = SnackbarDuration.Long,
@@ -596,6 +608,16 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         }
         val stale = if (message.stale) resources.getString(R.string.library_changed) else null
         return (changed + note + stale).filterNotNull().joinToString("\n")
+    }
+
+    private fun textOf(message: ShareMessage, resources: Resources): String {
+        val failed = message.failed
+        val parts = listOfNotNull(
+            if (failed > 0) resources.getQuantityString(R.plurals.not_shared, failed, failed) else null,
+            if (message.noSpace) resources.getString(R.string.no_space) else null,
+            if (message.stale) resources.getString(R.string.library_changed) else null,
+        )
+        return parts.joinToString("\n")
     }
 
     val trashOpen: StateFlow<Boolean> = saved.getStateFlow(TRASH, false)

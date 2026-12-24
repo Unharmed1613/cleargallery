@@ -46,8 +46,10 @@ class ClearGalleryApp : Application() {
         hidden
         perRow
         // Copies made for sharing go after a day.
-        scope.launch(Dispatchers.IO) { ShareWriter(this@ClearGalleryApp).tidy() }
+        scope.launch(Dispatchers.IO) { shareWriter.tidy() }
     }
+
+    val shareWriter by lazy { ShareWriter(this) }
 
     val media by lazy {
         // With partial access the user can change the selection while the access stays partial.
