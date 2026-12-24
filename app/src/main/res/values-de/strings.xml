@@ -104,8 +104,8 @@
     </plurals>
     <string name="no_settings_page">Diese Seite gibt es auf diesem Gerät nicht.</string>
     <plurals name="unchecked">
-        <item quantity="one">%d Element ließ sich nicht prüfen. Sieh unter „Gelöscht“ nach.</item>
-        <item quantity="other">%d Elemente ließen sich nicht prüfen. Sieh unter „Gelöscht“ nach.</item>
+        <item quantity="one">%d Element ließ sich nicht prüfen. Vielleicht liegt es unter „Gelöscht“.</item>
+        <item quantity="other">%d Elemente ließen sich nicht prüfen. Vielleicht liegen sie unter „Gelöscht“.</item>
     </plurals>
     <string name="library_failed">Deine Fotos und Videos lassen sich gerade nicht lesen.</string>
     <string name="try_again">Erneut versuchen</string>

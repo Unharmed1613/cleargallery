@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -18,12 +19,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,17 +39,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hintText
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -208,27 +215,45 @@ private fun NameField(
         NameProblem.EMPTY, null -> null
     }
     val labelText = stringResource(label)
-    Column(modifier.verticalScroll(rememberScrollState())) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            label = if (showLabel) {
-                { Text(labelText) }
-            } else {
-                null
-            },
-            suffix = suffix.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
-            isError = text != null,
-            supportingText = text?.let { { Text(it) } },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(focus)
-                // Without the label on screen, TalkBack still says what the field is for. Not as its text:
-                // Android would then no longer take it for a field to type in.
-                .then(if (showLabel) Modifier else Modifier.semantics { hintText = labelText }),
-        )
+    val around = LocalLayoutDirection.current
+    // A file name ends with its extension on the right in every language, so the field is not mirrored then.
+    val direction = if (suffix.isEmpty()) around else LayoutDirection.Ltr
+    CompositionLocalProvider(LocalLayoutDirection provides direction) {
+        Column(modifier.verticalScroll(rememberScrollState())) {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = if (showLabel) {
+                    { Text(labelText) }
+                } else {
+                    null
+                },
+                // Without the label on screen, TalkBack still says what the field is for. It has to be a part of
+                // its own: as text of the field Android would no longer take it for one to type in, and as a
+                // hint TalkBack leaves it out once something is typed.
+                prefix = if (showLabel) {
+                    null
+                } else {
+                    { Box(Modifier.size(1.dp).semantics { this.text = AnnotatedString(labelText) }) }
+                },
+                suffix = suffix.takeIf { it.isNotEmpty() }?.let { { Text(it) } },
+                isError = text != null,
+                supportingText = text?.let {
+                    {
+                        CompositionLocalProvider(LocalLayoutDirection provides around) {
+                            Text(it, Modifier.fillMaxWidth())
+                        }
+                    }
+                },
+                singleLine = true,
+                // As the name itself is written, whatever the language of the phone.
+                textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Content),
+                keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { onDone() }),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus),
+            )
+        }
     }
 }

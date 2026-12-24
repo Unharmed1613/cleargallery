@@ -33,12 +33,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -74,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.cleargallery.app.GalleryViewModel
@@ -504,8 +507,20 @@ internal fun RowScope.BarButton(
                 modifier = Modifier.size(24.dp),
             )
         },
-        label = { Text(stringResource(label)) },
+        label = { BarLabel(label) },
         colors = NavigationBarItemDefaults.colors(unselectedTextColor = colors.body),
+    )
+}
+
+/** One line: in large letters a word can be wider than its part of the bar, and becomes smaller then. */
+@Composable
+private fun BarLabel(label: Int) {
+    val size = LocalTextStyle.current.fontSize
+    Text(
+        stringResource(label),
+        maxLines = 1,
+        softWrap = false,
+        autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = size, stepSize = 0.5.sp),
     )
 }
 
@@ -535,7 +550,7 @@ private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
                         modifier = Modifier.size(24.dp),
                     )
                 },
-                label = { Text(stringResource(tab.title)) },
+                label = { BarLabel(tab.title) },
                 colors = NavigationBarItemDefaults.colors(
                     selectedTextColor = colors.heading,
                     unselectedTextColor = colors.body,

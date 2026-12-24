@@ -1,6 +1,7 @@
 package eu.cleargallery.app.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.Log
 import androidx.annotation.PluralsRes
 import androidx.compose.foundation.Image
@@ -22,6 +23,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.painterResource
@@ -202,7 +205,7 @@ fun VideoPage(
             )
 
             else -> {
-                val bitmap = media.item?.let { thumbnail(it, STILL_PX) }
+                val bitmap = if (media.item != null) thumbnail(media.item, STILL_PX) else foreignStill(media)
                 if (bitmap != null) {
                     Image(bitmap.asImageBitmap(), description, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 } else if (media.item == null) {
@@ -227,6 +230,14 @@ fun VideoPage(
             }
         }
     }
+}
+
+/** The picture of a video of another app, null until it is there. Reading it holds up nothing. */
+@Composable
+private fun foreignStill(media: PageMedia): Bitmap? {
+    val resolver = LocalContext.current.contentResolver
+    val bitmap by produceState<Bitmap?>(null, media.id) { value = foreignStill(resolver, media.uri, STILL_PX) }
+    return bitmap
 }
 
 /** The size and background of media3's own middle sized button; its modifier for that is internal. */

@@ -1,10 +1,13 @@
 package eu.cleargallery.app.ui
 
 import android.content.ContentResolver
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.CancellationSignal
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
 import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -12,6 +15,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,11 +27,17 @@ import me.saket.telephoto.subsamplingimage.SubSamplingImageSource
 import me.saket.telephoto.subsamplingimage.internal.ImageRegionDecoder
 import okio.Buffer
 
-/** How many reads from other apps run at once. The rest waits. */
-internal const val FOREIGN_READS = 4
+/**
+ * How many reads from other apps run at once. The rest waits. Only one file is on screen, so all others
+ * are ones that were left while their app did not answer. There is room for many of them, since such a
+ * read keeps its thread until that app ends, but nothing of what it has read.
+ */
+internal const val FOREIGN_READS = 64
 
 /** No photo of another app is read any further, so that a stream without an end does not fill the memory. */
 internal const val MAX_FOREIGN_BYTES = 256 * 1024 * 1024L
+
+private const val TAG = "ForeignFiles"
 
 private const val CHUNK = 64 * 1024
 
@@ -61,6 +71,33 @@ internal fun openForeign(resolver: ContentResolver, uri: Uri, signal: Cancellati
     } catch (e: IOException) {
         file.close()
         throw e
+    }
+}
+
+/** A picture of the video at [uri], which fits into a square of [size] pixels. Null if there is none to be had. */
+internal suspend fun foreignStill(resolver: ContentResolver, uri: Uri, size: Int): Bitmap? {
+    val signal = CancellationSignal()
+    return try {
+        ForeignReads.leavable {
+            resolver.openAssetFileDescriptor(uri, "r", signal)?.use { file ->
+                MediaMetadataRetriever().use {
+                    if (file.declaredLength < 0) {
+                        it.setDataSource(file.fileDescriptor)
+                    } else {
+                        it.setDataSource(file.fileDescriptor, file.startOffset, file.declaredLength)
+                    }
+                    // Android picks the frame itself, as for the pictures of the library.
+                    it.getScaledFrameAtTime(-1, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, size, size)
+                }
+            }
+        }
+    } catch (e: CancellationException) {
+        signal.cancel()
+        throw e
+    } catch (e: Exception) {
+        // The player may still be able to play it.
+        Log.w(TAG, "No picture of a video: ${e.javaClass.simpleName}")
+        null
     }
 }
 

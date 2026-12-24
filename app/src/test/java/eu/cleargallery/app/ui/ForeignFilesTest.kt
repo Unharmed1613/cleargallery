@@ -53,7 +53,7 @@ class ForeignFilesTest {
 
     @Test fun stalledFilesLeaveTheSharedThreadsToTheLibrary() = runBlocking {
         val cores = Runtime.getRuntime().availableProcessors()
-        val pages = List(maxOf(cores, 64) + 8) {
+        val pages = List(maxOf(cores, FOREIGN_READS) + 8) {
             launch(Dispatchers.Unconfined) {
                 readForeign(HeapStore(), 1000) { ForeignFile(-1, silent) }
             }
@@ -63,6 +63,20 @@ class ForeignFilesTest {
         assertEquals("on IO", true, runsAtOnce(Dispatchers.IO, 64))
         assertEquals(FOREIGN_READS, stalled.get())
         pages.forEach { it.cancel() }
+    }
+
+    @Test fun filesThatWereLeftWhileTheyStalledDoNotHoldUpTheNext() = runBlocking {
+        val before = 20
+        repeat(before) { i ->
+            val page = launch(Dispatchers.Unconfined) { readForeign(HeapStore(), 1000) { ForeignFile(-1, silent) } }
+            withTimeout(10_000) { while (stalled.get() <= i) delay(10) }
+            page.cancelAndJoin()
+        }
+        val file = byteArrayOf(1, 2, 3)
+        val read = withTimeoutOrNull(5_000) {
+            readForeign(HeapStore(), 1000) { ForeignFile(-1, ByteArrayInputStream(file)) }
+        }
+        assertArrayEquals(file, read)
     }
 
     @Test fun aStalledFileCanBeLeft() = runBlocking {
