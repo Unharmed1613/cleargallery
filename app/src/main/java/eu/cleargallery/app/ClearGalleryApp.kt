@@ -8,6 +8,7 @@ import eu.cleargallery.app.data.Favorites
 import eu.cleargallery.app.data.FavoritesDb
 import eu.cleargallery.app.data.MediaRepository
 import eu.cleargallery.app.data.Settings
+import eu.cleargallery.app.data.ShareWriter
 import eu.cleargallery.app.data.settingsStore
 import eu.cleargallery.app.ui.Access
 import eu.cleargallery.app.ui.mediaAccess
@@ -44,6 +45,8 @@ class ClearGalleryApp : Application() {
         // Read from the start, beside the library: the timeline waits for both.
         hidden
         perRow
+        // Copies made for sharing go after a day.
+        scope.launch(Dispatchers.IO) { ShareWriter(this@ClearGalleryApp).tidy() }
     }
 
     val media by lazy {

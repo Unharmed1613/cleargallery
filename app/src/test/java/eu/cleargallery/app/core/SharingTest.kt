@@ -1,0 +1,64 @@
+package eu.cleargallery.app.core
+
+import eu.cleargallery.app.core.clean.Format
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SharingTest {
+    @Test fun theLongSideBecomesTheSmallOne() {
+        assertEquals(2048 to 1536, smallSize(4000, 3000))
+        assertEquals(1536 to 2048, smallSize(3000, 4000))
+        assertEquals(2048 to 2048, smallSize(5000, 5000))
+    }
+
+    @Test fun whatIsSmallAlreadyKeepsItsSize() {
+        assertNull(smallSize(2048, 1000))
+        assertNull(smallSize(1000, 2048))
+        assertNull(smallSize(0, 0))
+    }
+
+    @Test fun aStripKeepsAtLeastOnePixel() {
+        assertEquals(2048 to 3, smallSize(12000, 20))
+        assertEquals(2048 to 1, smallSize(100000, 10))
+        assertEquals(1 to 2048, smallSize(10, 100000))
+    }
+
+    @Test fun theExtensionFollowsTheFormat() {
+        assertEquals("IMG_1.jpg", sharedName("IMG_1.heic", Format.JPEG))
+        assertEquals("IMG_1.png", sharedName("IMG_1", Format.PNG))
+        assertEquals("a.b.webp", sharedName("a.b.jpg", Format.WEBP))
+    }
+
+    @Test fun anExtensionOfTheFormatStays() {
+        assertEquals("IMG_1.JPEG", sharedName("IMG_1.JPEG", Format.JPEG))
+        assertEquals("a.heif", sharedName("a.heif", Format.HEIF))
+        for (name in listOf("clip.MOV", "clip.m4v", "clip.3gp", "clip.3g2", "clip.mp4")) {
+            assertEquals(name, sharedName(name, Format.MP4))
+        }
+    }
+
+    @Test fun aNameNeverLeavesItsDirectory() {
+        assertEquals("_.._x.jpg", sharedName("../../x.jpg", Format.JPEG))
+        assertEquals("_a_b.jpg", sharedName("/a\\b.jpg", Format.JPEG))
+        assertEquals("a_.jpg", sharedName("a\u0000", Format.JPEG))
+        for (name in listOf("", ".", "..", "...")) assertEquals("file.jpg", sharedName(name, Format.JPEG))
+        assertEquals("hidden.png", sharedName(".hidden.png", Format.PNG))
+    }
+
+    private val photo = item(1, 1_000)
+    private val video = item(2, 2_000, kind = Kind.VIDEO)
+
+    @Test fun withoutCleaningAndShrinkingNothingChanges() {
+        assertTrue(staysAsIs(listOf(photo, video), ShareOptions(clean = false)))
+        assertTrue(staysAsIs(listOf(video), ShareOptions(clean = false, size = ShareSize.SMALL)))
+        assertFalse(staysAsIs(listOf(video, photo), ShareOptions(clean = false, size = ShareSize.SMALL)))
+    }
+
+    @Test fun cleaningIsTheDefaultAndNeedsCopies() {
+        assertFalse(staysAsIs(listOf(video), ShareOptions()))
+        assertFalse(staysAsIs(listOf(photo), ShareOptions()))
+    }
+}
