@@ -18,6 +18,20 @@ fun smallSize(width: Int, height: Int): Pair<Int, Int>? {
     return scaled(width) to scaled(height)
 }
 
+/** A shrunk photo is not larger than this. */
+private const val SMALL_BYTES = 4L * 1024 * 1024
+
+/** The room the copy of [item] may take. [size] gives the size of the original. */
+fun spaceNeeded(item: MediaItem, options: ShareOptions, size: () -> Long): Long = when {
+    // What goes out as it is takes none.
+    staysAsIs(listOf(item), options) -> 0
+    options.size == ShareSize.SMALL && item.kind == Kind.PHOTO -> minOf(size(), SMALL_BYTES)
+    else -> size()
+}
+
+/** More bytes than this a file name cannot have. */
+private const val NAME_BYTES = 255
+
 /** The extensions a file of this format may keep. */
 private val Format.extensions: List<String>
     get() = when (this) {
@@ -29,15 +43,36 @@ private val Format.extensions: List<String>
 
 /**
  * [name] with the extension of [format], unless it has one of that format already. It is a plain file
- * name, whatever [name] is: it cannot lead out of its directory.
+ * name, whatever [name] is: it cannot lead out of its directory. One too long for a file is cut before
+ * the extension.
  */
 fun sharedName(name: String, format: Format): String {
     val plain = name.map { if (it == '/' || it == '\\' || it < ' ') '_' else it }.joinToString("")
         // Without "." and "..", and no hidden file.
         .trimStart('.')
         .ifEmpty { "file" }
-    if (plain.substringAfterLast('.', "").lowercase() in format.extensions) return plain
-    return "${plain.substringBeforeLast('.')}.${format.extension}"
+    val extension = plain.substringAfterLast('.', "")
+    val keeps = extension.lowercase() in format.extensions
+    val suffix = ".${if (keeps) extension else format.extension}"
+    return plain.substringBeforeLast('.').cutToBytes(NAME_BYTES - suffix.encodeToByteArray().size) + suffix
+}
+
+/** The beginning of this, of at most [most] bytes in UTF-8, with no code point cut in two. */
+private fun String.cutToBytes(most: Int): String {
+    var end = 0
+    var bytes = 0
+    while (end < length) {
+        val point = codePointAt(end)
+        bytes += when {
+            point < 0x80 -> 1
+            point < 0x800 -> 2
+            point < 0x10000 -> 3
+            else -> 4
+        }
+        if (bytes > most) break
+        end += Character.charCount(point)
+    }
+    return substring(0, end)
 }
 
 /** Whether [options] leave every one of [items] as it is, so that no copy is needed. */

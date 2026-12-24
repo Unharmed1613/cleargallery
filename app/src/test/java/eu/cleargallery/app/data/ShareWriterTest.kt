@@ -166,6 +166,23 @@ class ShareWriterTest {
         assertTrue(!runWith { throw CancellationException() }.exists())
     }
 
+    @Test fun aResultThatNoLongerArrivesLeavesNoRun() = runTest {
+        val root = folder.newFolder()
+        var arrived = false
+        lateinit var job: Job
+        job = launch {
+            inRun(root, now) {
+                run(root, now)
+                job.cancel()
+                Prepared(listOf(shared(three[0])), emptyList(), 0)
+            }
+            arrived = true
+        }
+        job.join()
+        assertTrue(!arrived)
+        assertTrue(!File(root, "$now").exists())
+    }
+
     @Test fun anItemThatFailsLeavesNothing() = runTest {
         val directory = folder.newFolder()
         val failure = NotCleanable("broken")

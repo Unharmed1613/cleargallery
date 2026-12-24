@@ -48,6 +48,28 @@ class SharingTest {
         assertEquals("hidden.png", sharedName(".hidden.png", Format.PNG))
     }
 
+    @Test fun aLongNameIsCutAtTheStemTo255Bytes() {
+        assertEquals("a".repeat(251) + ".jpg", sharedName("a".repeat(300) + ".jpg", Format.JPEG))
+        assertEquals("a".repeat(251) + ".png", sharedName("a".repeat(255), Format.PNG))
+        // Two bytes each, 255 in all.
+        val whole = "\u00e4".repeat(125) + "a.jpg"
+        assertEquals(whole, sharedName(whole, Format.JPEG))
+        // Four bytes each, and none is cut in two.
+        val face = "\uD83D\uDE00"
+        assertEquals(face.repeat(62) + ".jpeg", sharedName(face.repeat(70) + ".jpeg", Format.JPEG))
+    }
+
+    @Test fun aSmallPhotoNeedsAtMostFourMegabytes() {
+        val small = ShareOptions(size = ShareSize.SMALL)
+        val most = 4L * 1024 * 1024
+        assertEquals(most, spaceNeeded(photo, small) { 20 * most })
+        assertEquals(100L, spaceNeeded(photo, small) { 100 })
+        assertEquals(20 * most, spaceNeeded(video, small) { 20 * most })
+        assertEquals(20 * most, spaceNeeded(photo, ShareOptions()) { 20 * most })
+        // What goes out as it is takes none, and is not even measured.
+        assertEquals(0L, spaceNeeded(video, small.copy(clean = false)) { error("measured") })
+    }
+
     private val photo = item(1, 1_000)
     private val video = item(2, 2_000, kind = Kind.VIDEO)
 

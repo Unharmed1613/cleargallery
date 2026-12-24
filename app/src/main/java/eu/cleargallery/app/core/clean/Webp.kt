@@ -1,11 +1,11 @@
 package eu.cleargallery.app.core.clean
 
+import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.nio.channels.Channels
 
 private const val VP8X_SIZE = 10
 private const val FRAME_HEADER = 16
@@ -26,7 +26,9 @@ internal fun cleanWebp(source: InputStream, target: RandomAccessFile, checkActiv
     val riff = input.chunk()
     if (riff.type != "RIFF" || String(input.bytes(4), Charsets.ISO_8859_1) != "WEBP") throw NotCleanable("no WebP")
     target.setLength(0)
-    val output = Channels.newOutputStream(target.channel)
+    // The same place in the file as that of [target]. Not through its channel: only so Android says why a
+    // write failed, which is how a full storage is told. Closing [target] closes it.
+    val output = FileOutputStream(target.fd)
     output.chunk("RIFF", 0)
     output.name("WEBP")
 

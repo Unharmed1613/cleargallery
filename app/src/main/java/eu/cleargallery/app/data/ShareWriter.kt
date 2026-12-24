@@ -17,12 +17,14 @@ import eu.cleargallery.app.core.clean.NotCleanable
 import eu.cleargallery.app.core.clean.clean
 import eu.cleargallery.app.core.clean.formatOf
 import eu.cleargallery.app.core.sharedName
-import eu.cleargallery.app.core.staysAsIs
+import eu.cleargallery.app.core.spaceNeeded
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -115,14 +117,23 @@ internal fun removeOldRuns(directory: File, now: Long) {
     }
 }
 
-/** Gives [work] the directory of a run begun at [now], which stays only if there is something to send. */
-internal suspend fun inRun(root: File, now: Long, work: suspend (File) -> Prepared): Prepared {
+/**
+ * Gives [work], run on [io], the directory of a run begun at [now]. It stays only if there is something
+ * to send and the caller still gets to hear of it.
+ */
+internal suspend fun inRun(
+    root: File,
+    now: Long,
+    io: CoroutineContext = Dispatchers.IO,
+    work: suspend (File) -> Prepared,
+): Prepared {
     val run = File(root, now.toString())
     var keep = false
     try {
-        return work(run).also { keep = it.ready.isNotEmpty() }
+        // A caller cancelled meanwhile gets an exception here, also if the work is done.
+        return withContext(io) { work(run) }.also { keep = it.ready.isNotEmpty() }
     } finally {
-        if (!keep) run.deleteRecursively()
+        if (!keep) withContext(NonCancellable + io) { run.deleteRecursively() }
     }
 }
 
@@ -188,17 +199,14 @@ class ShareWriter(private val context: Context) {
         options: ShareOptions,
         holds: suspend () -> Boolean,
         onDone: (Int) -> Unit,
-    ): Prepared = withContext(Dispatchers.IO) {
+    ): Prepared = inRun(root, System.currentTimeMillis()) { run ->
         tidy()
         val coroutine = currentCoroutineContext()
-        inRun(root, System.currentTimeMillis()) { run ->
-            // What goes out as it is takes no space.
-            val sizeToWrite = { item: MediaItem -> if (staysAsIs(listOf(item), options)) 0 else sizeOf(item) }
-            prepareInOrder(items, ::freeSpace, sizeToWrite, holds, onDone, ::isNoSpace) { index, item ->
-                // Each in its own, so that equal names do not meet.
-                val directory = File(run, index.toString())
-                orNothingLeft(directory) { share(item, options, directory) { coroutine.ensureActive() } }
-            }
+        val sizeToWrite = { item: MediaItem -> spaceNeeded(item, options) { sizeOf(item) } }
+        prepareInOrder(items, ::freeSpace, sizeToWrite, holds, onDone, ::isNoSpace) { index, item ->
+            // Each in its own, so that equal names do not meet.
+            val directory = File(run, index.toString())
+            orNothingLeft(directory) { share(item, options, directory) { coroutine.ensureActive() } }
         }
     }
 
