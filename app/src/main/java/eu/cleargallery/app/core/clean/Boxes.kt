@@ -33,10 +33,12 @@ internal class BoxFile(private val file: RandomAccessFile, private val checkActi
         return if (size < header || size > to - at) null else Box(type, at, header, at + size)
     }
 
+    /** What is between [from] and [to]. Fewer than 8 bytes at the end are accepted if they are zero. */
     fun children(from: Long, to: Long): List<Box> {
         val boxes = mutableListOf<Box>()
         var at = from
         while (at < to) {
+            if (to - at < 8 && Fields(at, to).signed((to - at).toInt()) == 0L) break
             val box = next(at, to) ?: throw NotCleanable("a box does not fit")
             boxes.addLimited(box)
             at = box.end
@@ -44,17 +46,22 @@ internal class BoxFile(private val file: RandomAccessFile, private val checkActi
         return boxes
     }
 
+    fun children(box: Box) = children(box.payload, box.end)
+
     /**
-     * The boxes of the whole file. What follows on all of [required] and is no box is cut off.
+     * The boxes of the whole file, which starts with its only `ftyp`. What follows on all of
+     * [required] and is no box is cut off, and with [cutSecond] so is another file that follows.
      * Files made of fragments are refused.
      */
-    fun topLevel(vararg required: String): List<Box> {
+    fun topLevel(vararg required: String, cutSecond: Boolean): List<Box> {
         val boxes = mutableListOf<Box>()
         val end = file.length()
         var at = 0L
         while (at < end) {
             val box = next(at, end)
-            if (box == null) {
+            val second = at > 0 && box?.type == "ftyp"
+            if (second && !cutSecond || at == 0L && box?.type != "ftyp") throw NotCleanable("not one file")
+            if (box == null || second) {
                 if (required.any { type -> boxes.none { it.type == type } }) throw NotCleanable("a box does not fit")
                 file.setLength(at)
                 break
@@ -100,6 +107,15 @@ internal class BoxFile(private val file: RandomAccessFile, private val checkActi
     /** The payload of [box] without its first [skip] bytes. */
     fun fields(box: Box, skip: Int = 0) = Fields(box.payload + skip, box.end)
 
+    /** The entries of a list with a version and a count in front. */
+    fun entries(box: Box, countSize: Int = 4): List<Box> {
+        val start = fields(box, 4)
+        val count = start.number(countSize)
+        val entries = children(start.position, box.end)
+        if (entries.size.toLong() != count) throw NotCleanable("another number of entries")
+        return entries
+    }
+
     /** Reads what is between [from] and [to] in blocks. If it ends too early, that is [NotCleanable]. */
     inner class Fields(from: Long, private val to: Long) {
         private var read = from
@@ -134,28 +150,10 @@ internal class BoxFile(private val file: RandomAccessFile, private val checkActi
         fun text(size: Int) = String(ByteArray(size) { byte().toByte() }, Charsets.ISO_8859_1)
 
         fun skip(size: Int) = repeat(size) { byte() }
+
+        fun atEnd() = position >= to
     }
 }
 
 internal fun List<Box>.single(type: String): Box =
     filter { it.type == type }.singleOrNull() ?: throw NotCleanable("not exactly one $type")
-
-/** The [boxes] that hold the data of samples and items, in the order of the file. */
-internal class MediaData(private val boxes: List<Box>) {
-    private var left = boxes.sumOf { it.end - it.payload }
-
-    /** Whether [size] bytes from [from] are all in one of the boxes. */
-    fun holds(from: Long, size: Long): Boolean {
-        val found = boxes.binarySearch { it.start.compareTo(from) }
-        // Without a match this is the last box that starts in front of it.
-        val box = boxes.getOrNull(if (found >= 0) found else -found - 2) ?: return false
-        return from in box.payload..box.end && size <= box.end - from
-    }
-
-    /** To be called before data is emptied: it has to be in here, and in all not more than there is. */
-    fun take(from: Long, size: Long) {
-        if (!holds(from, size)) throw NotCleanable("data in an unknown place")
-        left -= size
-        if (left < 0) throw NotCleanable("data named more than once")
-    }
-}

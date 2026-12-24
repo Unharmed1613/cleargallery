@@ -41,8 +41,10 @@ class NotCleanable(reason: String) : IOException(reason) // the reason never nam
 /**
  * Writes [source] without the metadata about where, when and with what it was made. The picture
  * itself is not encoded again. The color profile stays as it is, and it can name the maker of a
- * device. In videos and HEIF, bytes that no table of the file names stay too, as nobody can tell what
- * they are. If it fails, [target] does not exist afterwards.
+ * device. In videos, HEIC and AVIF, what the encoder wrote into the coded pictures and sound stays:
+ * some cameras put the time or the place there, and some encoders their settings. The language, the
+ * lengths and the setup of the decoders stay as well, with the lens data of videos in 3D. If it
+ * fails, [target] does not exist afterwards.
  */
 fun clean(source: InputStream, target: File, checkActive: () -> Unit = {}) {
     var done = false

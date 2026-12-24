@@ -7,26 +7,33 @@ private const val MAX_EXTENTS = 100_000
 private val topLevel = setOf("ftyp", "meta", "mdat", "moov")
 private val inMeta = setOf("hdlr", "pitm", "iinf", "iloc", "iprp", "iref", "idat", "dinf", "grpl")
 
-/** The items that make up the picture; everything else is metadata or unknown. */
+/** The items that make up the picture. */
 private val pictureItems = setOf("hvc1", "hev1", "av01", "jpeg", "grid", "iden", "iovl", "tmap")
+
+/** Known to be metadata. Everything else goes too, but the picture must not need it. */
+private val metadataItems = setOf("Exif", "mime", "uri ")
 
 /** Where the TIFF data starts, and that without any entry. */
 private val emptyExif = byteArrayOf(0, 0, 0, 0, 'M'.code.toByte(), 'M'.code.toByte(), 0, 42, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0)
 
-private class Extent(val item: Long, val from: Long, val to: Long)
+internal class Extent(val item: Long, val from: Long, val to: Long)
 
 /**
- * Empties the metadata of HEIC and AVIF in place. The rotation is a property in `iprp` and stays.
- * Bytes in `mdat` and `idat` that no item names stay as they are.
+ * Empties the metadata of HEIC and AVIF in place, with everything in `mdat` and `idat` that is no
+ * picture. The rotation is a property in `iprp` and stays. What is no box at the end, or a further
+ * file, such as the video of a moving photo, is cut off.
  */
 internal fun cleanHeif(file: RandomAccessFile, checkActive: () -> Unit) {
     val boxes = BoxFile(file, checkActive)
-    val top = boxes.topLevel("meta")
+    val top = boxes.topLevel("meta", cutSecond = true)
     val meta = top.single("meta")
     boxes.blankOthers(top, topLevel)
     val children = boxes.children(meta.payload + 4, meta.end)
     boxes.blankOthers(children, inMeta)
-    children.forEach { if (it.type == "hdlr") boxes.clearHandlerName(it) }
+    for (box in children) {
+        if (box.type == "hdlr") boxes.clearHandler(box)
+        if (box.type == "dinf") boxes.cleanDataReferences(box)
+    }
     val data = children.filter { it.type == "idat" }
     if (data.size > 1) throw NotCleanable("more than one idat")
     val media = MediaData((top.filter { it.type == "mdat" } + data).sortedBy { it.start })
@@ -44,29 +51,27 @@ internal fun cleanHeif(file: RandomAccessFile, checkActive: () -> Unit) {
         number(if (version == 0L) 2 else 4)
     }
     if (!stays(primary)) throw NotCleanable("unknown kind of picture")
-
-    val fileEnd = top.last().end
-    val extents = boxes.extents(children.single("iloc"), data.firstOrNull(), fileEnd)
-    for (extent in extents) if (!media.holds(extent.from, extent.to - extent.from)) throw NotCleanable("data in an unknown place")
-    refuseShared(extents, ::stays)
-    val removed = extents.filter { !stays(it.item) }
-    for (extent in removed) {
-        media.take(extent.from, extent.to - extent.from)
-        boxes.zero(extent.from, extent.to)
+    for (box in children) {
+        if (box.type == "iprp") boxes.cleanProperties(box, ::stays)
+        if (box.type == "iref") boxes.checkReferences(box, ::stays) { stays(it) || types[it] in metadataItems }
     }
-    removed.filter { types[it.item] == "Exif" }.groupBy { it.item }.values.forEach { boxes.writeEmptyExif(it) }
+
+    val extents = boxes.extents(children.single("iloc"), data.firstOrNull(), top.last().end)
+    for (extent in extents) {
+        val size = extent.to - extent.from
+        if (stays(extent.item)) media.keep(extent.from, size) else media.remove(extent.from, size)
+    }
+    val items = extents.groupBy { it.item }
+    for ((item, parts) in items) if (types[item] == "jpeg") boxes.checkJpeg(parts)
+    media.clear(boxes)
+    for ((item, parts) in items) if (types[item] == "Exif") boxes.writeEmptyExif(parts)
 }
 
 /** The types of the items by their number. Names and content types are emptied on the way. */
 private fun BoxFile.itemTypes(information: Box): Map<Long, String> {
-    val start = fields(information)
-    val version = start.number(1)
-    start.skip(3)
-    val count = start.number(if (version == 0L) 2 else 4)
-    val entries = children(start.position, information.end)
-    if (entries.size.toLong() != count) throw NotCleanable("another number of items")
+    val version = fields(information).number(1)
     val types = HashMap<Long, String>()
-    for (entry in entries) {
+    for (entry in entries(information, countSize = if (version == 0L) 2 else 4)) {
         if (entry.type != "infe") throw NotCleanable("unknown entry")
         val fields = fields(entry)
         val entryVersion = fields.number(1)
@@ -123,22 +128,6 @@ private fun BoxFile.extents(locations: Box, data: Box?, fileEnd: Long): List<Ext
         }
     }
     return extents
-}
-
-/** Data that belongs to the picture and to something that goes cannot be emptied. */
-private fun refuseShared(extents: List<Extent>, stays: (Long) -> Boolean) {
-    var keptEnd = 0L
-    var removedEnd = 0L
-    for (extent in extents.sortedBy { it.from }) {
-        if (extent.from == extent.to) continue
-        if (stays(extent.item)) {
-            if (extent.from < removedEnd) throw NotCleanable("shared data")
-            keptEnd = maxOf(keptEnd, extent.to)
-        } else {
-            if (extent.from < keptEnd) throw NotCleanable("shared data")
-            removedEnd = maxOf(removedEnd, extent.to)
-        }
-    }
 }
 
 /** Some apps refuse a picture whose Exif item cannot be read. */

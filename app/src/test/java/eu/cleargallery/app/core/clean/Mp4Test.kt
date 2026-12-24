@@ -112,7 +112,7 @@ class Mp4Test {
             "soun" to soundEntry(2, secretUuid, box("wave", ascii("config"))),
         )
         for ((type, entry) in entries) {
-            val stbl = box("stbl", stsd(entry), secretUuid, secretMeta, stsc(1 to 1), stsz(10), stco(at))
+            val stbl = box("stbl", stsd(entry), secretUuid, secretMeta, stsc(1 to 1), stsz(20), stco(at))
             val file = movie(VIDEO, box("trak", tkhd(), box("mdia", mdhd(), hdlr(type, ""), box("minf", secretBox, stbl))))
             val result = clean(file)
             assertFalse(SECRET in result)
@@ -122,18 +122,217 @@ class Mp4Test {
         }
     }
 
+    @Test fun bytesThatNoTrackNamesAreZero() {
+        // Novatek dashcams: "gps " in moov names blocks between the samples.
+        val block = box("free", ascii("GPS $SECRET"))
+        val data = join(ascii(SECRET), VIDEO.copyOf(10), block, VIDEO.copyOfRange(10, 20), block)
+        val from = at + SECRET.length
+        val second = from + 10 + block.size
+        val file = movie(data, video(from, second), box("gps ", be32(1), be32(1), be32(from + 10), be32(block.size)))
+        val expected = join(ByteArray(SECRET.length), VIDEO.copyOf(10), ByteArray(block.size), VIDEO.copyOfRange(10, 20), ByteArray(block.size))
+        assertArrayEquals(expected, clean(file).copyOfRange(at, at + data.size))
+        // An mdat of which nothing is named, and chunks that are not in order.
+        val more = join(movie(data, video(second, from)), box("mdat", ascii(SECRET)))
+        val result = clean(more)
+        assertArrayEquals(expected, result.copyOfRange(at, at + data.size))
+        assertFalse(SECRET in result)
+    }
+
+    @Test fun aSecondFileBehindTheFirstIsRefused() {
+        refused(join(movie(VIDEO, video()), movie(VIDEO, video())))
+        refused(join(box("free"), movie(VIDEO, video())))
+    }
+
+    @Test fun samplesThatTwoTracksShare() {
+        fun other(offset: Int) = trak("meta", stsc(1 to 1), stsz(10), stco(offset))
+        refused(movie(VIDEO, video(), other(at)))
+        refused(movie(VIDEO, video(), other(at + 9)))
+        refused(movie(VIDEO, video(at + 5), other(at)))
+        clean(movie(VIDEO, video(), other(at + 10)))
+        // Two that stay may share.
+        assertArrayEquals(VIDEO, clean(movie(VIDEO, video(at, at + 10), video())).copyOfRange(at, at + 20))
+    }
+
+    @Test fun zerosAtTheEndOfAnyBox() {
+        val track = box(
+            "trak", tkhd(),
+            box("mdia", mdhd(), hdlr("vide", ""), box("minf", box("stbl", stsd(videoEntry(be32(0))), stsc(1 to 1), stsz(10), stco(at), be32(0)), be32(0)), be32(0)),
+            be32(0),
+        )
+        val file = movie(VIDEO, track, be32(0))
+        assertArrayEquals(VIDEO.copyOf(10), clean(file).copyOfRange(at, at + 10))
+        refused(movie(VIDEO, track, be32(1)))
+    }
+
+    @Test fun makersAreGone() {
+        fun named(component: String) = fullBox("hdlr", 0, ascii(component), ascii("vide"), ascii("appl"), ByteArray(8), ascii(SECRET))
+        fun entry(type: String, size: Int) = box(type, ByteArray(6), be16(1), be32(0), ascii("appl"), ByteArray(size - 16), box("esds"))
+        for ((type, entry) in listOf("vide" to entry("avc1", 78), "soun" to entry("mp4a", 28))) {
+            val table = box("stbl", stsd(entry), stsc(1 to 1), stsz(10), stco(at))
+            val file = movie(
+                VIDEO,
+                box("trak", tkhd(), box("mdia", mdhd(), hdlr(type, ""), box("minf", named("dhlr"), table))),
+                box("trak", tkhd(), box("mdia", mdhd(), named("mhlr"), box("minf", box("stbl", stsd(videoEntry()), stsc(1 to 1), stsz(10), stco(at))))),
+            )
+            val result = clean(file)
+            assertFalse("appl" in result)
+            assertFalse(SECRET in result)
+            assertTrue("dhlr" in result && "mhlr" in result)
+        }
+    }
+
+    @Test fun onlyKnownBoxesStayInTheTables() {
+        val unknown = box("abcd", ascii(SECRET))
+        val entry = videoEntry(unknown, box("avcC", ascii("one")), box("colr", ascii("two")), box("dvvC", ascii("three")))
+        val stts = fullBox("stts", 0, be32(1), be32(1), be32(1))
+        val table = box("stbl", stsd(entry), stts, unknown, stsc(1 to 1), stsz(10), stco(at))
+        val data = box("dinf", fullBox("dref", 0, be32(1), box("url ", be32(1))), unknown)
+        val result = clean(movie(VIDEO, box("trak", tkhd(), box("mdia", mdhd(), hdlr("vide", ""), box("minf", box("vmhd"), unknown, data, table)))))
+        assertFalse(SECRET in result)
+        for (kept in listOf("one", "two", "three")) assertTrue(kept in result)
+        assertTrue(result.indexOf(stts) > 0)
+        // The name of the tool that made a video of 360 degrees.
+        val sphere = videoEntry(box("sv3d", fullBox("svhd", 0, ascii(SECRET)), box("proj", ascii("sphere"))))
+        val round = clean(movie(VIDEO, video(entry = sphere)))
+        assertFalse(SECRET in round)
+        assertTrue("sphere" in round)
+        // Data for decryption is outside of the samples.
+        refused(movie(VIDEO, trak("vide", stsd(entry), stsc(1 to 1), stsz(10), stco(at), fullBox("saio", 0, be32(1), be32(at + 10)))))
+    }
+
+    @Test fun dataInOtherFilesIsRefused() {
+        fun file(vararg entries: ByteArray) = movie(
+            VIDEO,
+            box(
+                "trak", tkhd(),
+                box(
+                    "mdia", mdhd(), hdlr("vide", ""),
+                    box(
+                        "minf", box("dinf", fullBox("dref", 0, be32(entries.size), *entries)),
+                        box("stbl", stsd(videoEntry()), stsc(1 to 1), stsz(10), stco(at)),
+                    ),
+                ),
+            ),
+        )
+        for (type in listOf("url ", "alis")) {
+            clean(file(box(type, be32(1))))
+            clean(file(box(type, be32(1), bytes(0))))
+            refused(file(box(type, be32(0))))
+            refused(file(box(type, be32(1), ascii("C:/Users"))))
+            refused(file(box(type, be32(1)), box(type, be32(0), ascii("C:/Users"))))
+        }
+    }
+
+    @Test fun videosMadeOfPhotosAreRefused() {
+        fun entry(type: String, vararg more: ByteArray) = box(type, ByteArray(78), *more)
+        for (type in listOf("jpeg", "mjpa", "mjpb", "mjpg", "png ")) refused(movie(VIDEO, video(entry = entry(type))))
+        // Motion JPEG in MP4 has the code 6C in esds, here with the long and the short form of the lengths.
+        fun esds(code: Int, vararg length: Int) =
+            fullBox("esds", 0, bytes(3), bytes(*length), bytes(0, 1, 0), bytes(4), bytes(*length), bytes(code), ByteArray(12))
+        for (length in listOf(intArrayOf(0x80, 0x80, 0x80, 20), intArrayOf(20))) {
+            refused(movie(VIDEO, video(entry = entry("mp4v", esds(0x6C, *length)))))
+            clean(movie(VIDEO, video(entry = entry("mp4v", esds(0x20, *length)))))
+        }
+    }
+
+    // Uncompressed sound
+
+    private fun sound(type: String, version: Int, channels: Int, bits: Int, vararg fields: ByteArray) =
+        box(type, ByteArray(6), be16(1), be16(version), ByteArray(6), be16(channels), be16(bits), ByteArray(8), *fields)
+    private fun version1(perPacket: Int, perFrame: Int) = join(be32(perPacket), be32(0), be32(perFrame), be32(2))
+    private fun version2(perPacket: Int, frames: Int) =
+        join(be32(72), ByteArray(8), be32(2), be32(0x7F000000), be32(24), be32(12), be32(perPacket), be32(frames))
+
+    /** Two chunks of 6 and 4 frames of [frame] bytes with secrets around them. */
+    private fun soundFile(entry: ByteArray, frame: Int, sizes: ByteArray, inFrame: Int = 1): Pair<ByteArray, ByteArray> {
+        val first = ByteArray(6 / inFrame * frame) { (it % 200 + 1).toByte() }
+        val second = ByteArray(4 / inFrame * frame) { (it % 200 + 7).toByte() }
+        val data = join(ascii(SECRET), first, ascii(SECRET), second, ascii(SECRET))
+        val gap = ByteArray(SECRET.length)
+        val from = at + SECRET.length
+        val offsets = stco(from, from + first.size + SECRET.length)
+        return movie(data, trak("soun", stsd(entry), stsc(1 to 6, 2 to 4), sizes, offsets)) to join(gap, first, gap, second, gap)
+    }
+
+    private fun same(size: Int, count: Int = 10) = fullBox("stsz", 0, be32(size), be32(count))
+
+    @Test fun everyByteOfUncompressedSoundStays() {
+        val entries = listOf(
+            sound("sowt", 0, 2, 16) to 4,
+            sound("twos", 0, 1, 16) to 2,
+            sound("twos", 0, 2, 8) to 2,
+            sound("raw ", 0, 1, 8) to 1,
+            sound("lpcm", 0, 2, 24) to 6,
+            sound("ipcm", 0, 2, 24) to 6,
+            sound("ipcm", 0, 2, 16, fullBox("pcmC", 0, bytes(1, 24))) to 6,
+            // The type names the size here, whatever the number of bits says.
+            sound("in24", 0, 2, 16) to 6,
+            sound("fl32", 0, 2, 16) to 8,
+            sound("fl64", 0, 1, 16) to 8,
+            sound("ulaw", 0, 2, 16) to 2,
+            sound("alaw", 0, 1, 16) to 1,
+            sound("sowt", 1, 2, 16, version1(1, 4)) to 4,
+            sound("sowt", 1, 2, 16, version1(0, 0)) to 4,
+            sound("in24", 1, 2, 16, version1(1, 6)) to 6,
+            sound("lpcm", 1, 2, 24, version1(1, 6)) to 6,
+            // In version 2 the numbers in front say nothing.
+            sound("lpcm", 2, 3, 16, version2(6, 1)) to 6,
+            sound("lpcm", 2, 3, 16, version2(48, 1)) to 48,
+        )
+        for ((entry, frame) in entries) {
+            for (size in setOf(1, frame)) {
+                val (file, expected) = soundFile(entry, frame, same(size))
+                assertArrayEquals(String(entry, 4, 4), expected, clean(file).copyOfRange(at, at + expected.size))
+            }
+            // A size for each frame.
+            val (file, expected) = soundFile(entry, frame, stsz(*IntArray(10) { frame }))
+            assertArrayEquals(expected, clean(file).copyOfRange(at, at + expected.size))
+        }
+    }
+
+    @Test fun compressedSoundInPacketsStays() {
+        // Two frames make a packet of 34 bytes; the table counts frames.
+        val (file, expected) = soundFile(sound("ima4", 1, 1, 16, version1(2, 34)), 34, same(1), inFrame = 2)
+        assertArrayEquals(expected, clean(file).copyOfRange(at, at + expected.size))
+        // Here it counts packets.
+        for (entry in listOf(sound("samr", 0, 2, 16), sound("samr", 1, 2, 16, version1(160, 32)), sound("ac-3", 1, 2, 16, version1(1536, 0)))) {
+            val (packets, stays) = soundFile(entry, 32, same(32))
+            assertArrayEquals(stays, clean(packets).copyOfRange(at, at + stays.size))
+        }
+    }
+
+    @Test fun soundOfUnknownSizeIsRefused() {
+        fun other(entry: ByteArray, sizes: ByteArray = same(1)) = refused(soundFile(entry, 4, sizes).first)
+        other(sound("ima4", 0, 2, 16))
+        other(sound("ima4", 1, 2, 16, version1(0, 0)))
+        other(sound("ima4", 1, 2, 16, version1(4, 34)))
+        other(sound("lpcm", 2, 3, 16, version2(0, 0)))
+        other(sound("sowt", 0, 0, 16))
+        other(sound("sowt", 0, 2, 0))
+        other(sound("sowt", 0, 2, 12))
+        other(sound("sowt", 1, 2, 16, version1(1, 6)))
+        other(sound("sowt", 0, 2, 16), same(2))
+        other(sound("sowt", 0, 2, 16), stsz(*IntArray(10) { 1 }))
+        other(sound("sowt", 3, 2, 16))
+        // Two descriptions that do not agree.
+        val two = movie(ByteArray(100), trak("soun", stsd(sound("sowt", 0, 2, 16), sound("sowt", 0, 1, 16)), stsc(1 to 6, 2 to 4), same(1), stco(at, at + 24)))
+        refused(two)
+        // Pictures of one byte.
+        refused(movie(VIDEO, trak("vide", stsd(videoEntry()), stsc(1 to 5), same(1, 5), stco(at))))
+    }
+
     // Video, two samples of 6 and 5 bytes, video, one sample of 7 bytes.
     private val mixed = join(VIDEO.copyOf(10), ascii("GPS-51GPS-7"), VIDEO.copyOfRange(10, 20), ascii("GPS-end"))
     private val mixedClean = join(VIDEO.copyOf(10), ByteArray(11), VIDEO.copyOfRange(10, 20), ByteArray(7))
     private val runs = stsc(1 to 2, 2 to 1)
     private val chunks = stco(at + 10, at + 31)
 
-    private fun samplesGo(vararg table: ByteArray, data: ByteArray = mixed, expected: ByteArray = mixedClean) {
+    private fun samplesGo(vararg table: ByteArray) {
         for (type in listOf("meta", "text", "tmcd")) {
-            val file = movie(data, video(at, at + 21), trak(type, stsd(box("mebx", ascii(SECRET))), *table))
+            val file = movie(mixed, video(at, at + 21), trak(type, stsd(box("mebx", ascii(SECRET))), *table))
             val result = clean(file)
             assertEquals(file.size, result.size)
-            assertArrayEquals(expected, result.copyOfRange(at, at + data.size))
+            assertArrayEquals(mixedClean, result.copyOfRange(at, at + mixed.size))
             assertFalse(SECRET in result)
             assertFalse("mebx" in result)
         }
@@ -147,12 +346,9 @@ class Mp4Test {
         samplesGo(runs, fullBox("stz2", 0, bytes(0, 0, 0, 16), be32(3), be16(6), be16(5), be16(7)), chunks)
     }
 
-    @Test fun aSampleSizeForAllSamples() {
-        val expected = join(mixed.copyOf(10), ByteArray(10), mixed.copyOfRange(20, 31), ByteArray(5), mixed.copyOfRange(36, 38))
-        samplesGo(runs, fullBox("stsz", 0, be32(5), be32(3)), chunks, expected = expected)
-    }
+    @Test fun aSampleSizeForAllSamples() = samplesGo(runs, fullBox("stsz", 0, be32(5), be32(3)), chunks)
 
-    @Test fun aTrackWithoutSamplesGoesToo() = samplesGo(stsc(), stsz(), stco(), expected = mixed)
+    @Test fun aTrackWithoutSamplesGoesToo() = samplesGo(stsc(), stsz(), stco())
 
     @Test fun tablesThatDoNotFitTogetherAreRefused() {
         fun other(vararg table: ByteArray) = refused(movie(mixed, video(), trak("meta", *table)))
@@ -196,16 +392,18 @@ class Mp4Test {
         val table = ByteBuffer.allocate(count * 4).apply { repeat(count) { putInt(it % 3) } }.array()
         val total = (0 until count).sumOf { it % 3 }
         val data = join(VIDEO, ByteArray(total) { 7 }, ascii("rest"))
-        val result = clean(movie(data, video(), trak("meta", stsc(1 to count), fullBox("stsz", 0, be32(0), be32(count), table), stco(at + 20))))
-        assertArrayEquals(join(VIDEO, ByteArray(total), ascii("rest")), result.copyOfRange(at, at + data.size))
+        val result = clean(movie(data, video(at, at + 10), trak("meta", stsc(1 to count), fullBox("stsz", 0, be32(0), be32(count), table), stco(at + 20))))
+        assertArrayEquals(join(VIDEO, ByteArray(total + 4)), result.copyOfRange(at, at + data.size))
     }
 
     @Test fun positionsBeyondFourGigabytes() {
         assumeTrue(folder.root.usableSpace > 8L shl 30)
         val far = 5L shl 30
+        // Two huge samples in front, so that there is no gap to fill with zeros.
+        val half = 0x9FFF0000.toInt()
         val head = join(
             ftyp("isom"),
-            box("moov", mvhd(), trak("vide", stsd(videoEntry()), stsc(1 to 1), stsz(10), co64(far)), trak("meta", stsc(1 to 1), stsz(6), co64(far + 10))),
+            box("moov", mvhd(), trak("vide", stsd(videoEntry()), stsc(1 to 3), stsz(half, half, 10), co64(far - 2 * half.toUInt().toLong())), trak("meta", stsc(1 to 1), stsz(6), co64(far + 10))),
         )
         val file = file()
         // Sparse, so that nothing is written in between.
@@ -218,7 +416,7 @@ class Mp4Test {
             cleanMp4(it) {}
             assertEquals(far + 20, it.length())
             it.seek(far)
-            assertArrayEquals(join(ascii("video-one."), ByteArray(6), ascii("rest")), ByteArray(20).also(it::readFully))
+            assertArrayEquals(join(ascii("video-one."), ByteArray(10)), ByteArray(20).also(it::readFully))
         }
     }
 

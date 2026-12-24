@@ -157,6 +157,22 @@ class CleanTest {
         }
     }
 
+    @Test fun brokenFilesEndWithNothingButARefusal() {
+        val random = java.util.Random(1)
+        val seeds = listOf(mp4(ByteArray(30)), heif("heic", "hvc1"), join(heif("heic", "hvc1"), mp4(ByteArray(30))))
+        for (round in 0 until 1500) {
+            val file = seeds[round % seeds.size].copyOf()
+            repeat(1 + random.nextInt(4)) {
+                file[random.nextInt(file.size)] = if (random.nextBoolean()) random.nextInt(256).toByte() else listOf(0, 1, 255, 127, 128).random(kotlin.random.Random(round)).toByte()
+            }
+            try {
+                clean(ByteArrayInputStream(file), target())
+            } catch (_: NotCleanable) {
+                assertFalse(target().exists())
+            }
+        }
+    }
+
     @Test fun aFailingSourcePassesThroughAndLeavesNoTarget() {
         val failure = IOException("gone")
         val source = object : InputStream() {

@@ -68,6 +68,7 @@ class HeifTest {
         base: Long = 0,
         primary: Int = 1,
         inMeta: ByteArray = ByteArray(0),
+        properties: ByteArray = this.properties,
         change: (List<Place>) -> List<Place> = { it },
     ): ByteArray {
         val start = ftyp("heic")
@@ -110,6 +111,119 @@ class HeifTest {
         check(heif(baseWidth = 0))
         val inFile = items.filter { it.method == 0 }
         check(heif(version = 0, items = inFile), inFile)
+    }
+
+    @Test fun bytesThatNoItemNamesAreZero() {
+        // The second item is not in the list of items any more, but its data is.
+        val file = heif(change = { places -> places.filter { it.id !in setOf(2, 4, 5) } })
+        val result = clean(file)
+        assertFalse(SECRET in result)
+        val inFile = items.filter { it.method == 0 }
+        val at = ftyp("heic").size + 8
+        val expected = join(*inFile.map { if (it.type == "Exif") ByteArray(it.data.size) else expected(it) }.toTypedArray())
+        assertArrayEquals(expected, result.copyOfRange(at, at + expected.size))
+        assertTrue(result.indexOf(box("idat", grid, ByteArray(SECRET.length))) > 0)
+    }
+
+    @Test fun aVideoAppendedToThePhotoIsCutOff() {
+        val track = { type: String, at: Int ->
+            box(
+                "trak", fullBox("tkhd", 0, ByteArray(80)),
+                box("mdia", fullBox("mdhd", 0, ByteArray(20)), hdlr(type, ""), box("minf", box("stbl", stbl(10, at)))),
+            )
+        }
+        val at = ftyp("mp42").size + 8
+        val moov = box("moov", fullBox("mvhd", 0, ByteArray(96)), track("vide", at), track("meta", at + 10))
+        val video = join(ftyp("mp42"), box("mdat", ascii("VIDEOFRAMEGPS-SECRET")), moov)
+        assertArrayEquals(clean(heif()), clean(join(heif(), video)))
+        assertArrayEquals(clean(heif()), clean(join(heif(), video, video)))
+        // Without a photo in front there is nothing to keep.
+        refused(join(ftyp("heic"), video))
+        refused(join(box("free"), heif()))
+    }
+
+    private fun stbl(size: Int, offset: Int) = join(
+        fullBox("stsd", 0, be32(1), box("av01", ByteArray(78))), fullBox("stsc", 0, be32(1), be32(1), be32(1), be32(1)),
+        fullBox("stsz", 0, be32(size), be32(1)), fullBox("stco", 0, be32(1), be32(offset)),
+    )
+
+    @Test fun onlyPropertiesOfThePictureStay() {
+        fun iprp(vararg association: ByteArray, wide: Boolean = false, version: Int = 0): ByteArray {
+            val container = box(
+                "ipco", fullBox("ispe", 0, be32(3), be32(4)), fullBox("udes", 0, ascii(SECRET)), box("uuid", ByteArray(16) { 3 }, ascii(SECRET)),
+                fullBox("altt", 0, ascii(SECRET)), box("irot", bytes(1)), fullBox("crtt", 0, ascii(SECRET)),
+            )
+            return box("iprp", container, box("ipma", bytes(version, 0, 0, if (wide) 1 else 0), be32(association.size), *association))
+        }
+        val cleaned = box(
+            "ipco", fullBox("ispe", 0, be32(3), be32(4)), box("udes", ByteArray(4 + SECRET.length)), box("uuid", ByteArray(16 + SECRET.length)),
+            box("altt", ByteArray(4 + SECRET.length)), box("irot", bytes(1)), box("crtt", ByteArray(4 + SECRET.length)),
+        )
+        // Essential ones have the highest bit; item 1 is a picture, item 2 is Exif.
+        val accepted = listOf(
+            iprp(join(be16(1), bytes(3, 0x81, 2, 0x85))),
+            iprp(join(be16(1), bytes(2), be16(0x8001), be16(2)), wide = true),
+            iprp(join(be32(1), bytes(2, 0x81, 2)), version = 1),
+            iprp(join(be16(2), bytes(1, 0x82))),
+        )
+        for (properties in accepted) {
+            val result = clean(heif(properties = properties))
+            assertTrue(result.indexOf(cleaned) > 0)
+            assertFalse(SECRET in result)
+        }
+        refused(heif(properties = iprp(join(be16(1), bytes(2, 0x81, 0x82)))))
+        refused(heif(properties = iprp(join(be16(1), bytes(1), be16(0x8003)), wide = true)))
+        refused(heif(properties = iprp(join(be32(1), bytes(1, 0x86)), version = 1)))
+        refused(heif(properties = iprp(join(be16(1), bytes(1, 7)))))
+    }
+
+    @Test fun aReferenceToAnUnknownItemIsRefused() {
+        fun iref(type: String, from: Int, vararg to: Int) =
+            fullBox("iref", 0, box(type, be16(from), be16(to.size), *to.map(::be16).toTypedArray()))
+        for (type in listOf("dimg", "auxl", "thmb", "cdsc")) {
+            refused(heif(inMeta = iref(type, 1, 6, 5)))
+            refused(heif(inMeta = iref(type, 1, 99)))
+            check(heif(inMeta = iref(type, 3, 1, 6)))
+            check(heif(inMeta = iref(type, 1, 2, 4, 7)))
+            // From what goes to the picture.
+            check(heif(inMeta = iref(type, 5, 1)))
+        }
+        refused(heif(inMeta = fullBox("iref", 1, box("dimg", be32(1), be16(1), be32(5)))))
+        check(heif(inMeta = fullBox("iref", 1, box("dimg", be32(3), be16(1), be32(1)))))
+    }
+
+    @Test fun aJpegItemMustNotHoldMetadata() {
+        fun file(data: ByteArray) = heif(listOf(Item(1, "jpeg", data)))
+        val profile = icc(1, 1, "profile")
+        val adobe = segment(0xEE, join(ascii("Adobe"), ByteArray(7)))
+        for (good in listOf(jpeg(), jpeg(jfif(), profile, adobe))) {
+            val result = clean(file(good))
+            val at = ftyp("heic").size + 8
+            assertArrayEquals(good, result.copyOfRange(at, at + good.size))
+        }
+        refused(file(jpeg(exifSegment(tiff(6)))))
+        refused(file(jpeg(segment(0xE1, ascii("http://ns.adobe.com/xap/1.0/\u0000")))))
+        refused(file(jpeg(segment(0xE2, ascii("MPF\u0000 $SECRET")))))
+        refused(file(jpeg(segment(0xEE, ascii(SECRET)))))
+        refused(file(jpeg(segment(0xFE, ascii(SECRET)))))
+        refused(file(join(jpeg(), ascii(SECRET))))
+        refused(file(ascii("no JPEG")))
+        // In two parts, of which the second has the comment.
+        val split = { data: ByteArray ->
+            heif(listOf(Item(1, "jpeg", data))) { places ->
+                val whole = places[0].extents[0]
+                listOf(Place(1, 0, listOf(Extent(whole.offset, 3), Extent(whole.offset + 3, whole.length - 3))))
+            }
+        }
+        clean(split(jpeg()))
+        refused(split(jpeg(segment(0xFE, ascii(SECRET)))))
+    }
+
+    @Test fun dataInOtherFilesIsRefused() {
+        fun dinf(entry: ByteArray) = heif(inMeta = box("dinf", fullBox("dref", 0, be32(1), entry)))
+        check(dinf(box("url ", be32(1))))
+        refused(dinf(box("url ", be32(0), ascii("http://"))))
+        refused(dinf(box("url ", be32(1), ascii("C:/Users"))))
     }
 
     @Test fun shortExifDataIsZero() {
@@ -163,24 +277,22 @@ class HeifTest {
 
     @Test fun aSequenceKeepsItsPictures() {
         val at = ftyp("avis").size + 8
-        fun stbl(offset: Int) = box(
-            "stbl", fullBox("stsd", 0, be32(1), box("av01", ByteArray(78))), fullBox("stsc", 0, be32(1), be32(1), be32(1), be32(1)),
-            fullBox("stsz", 0, be32(4), be32(1)), fullBox("stco", 0, be32(1), be32(offset)),
-        )
         fun trak(type: String, offset: Int, vararg more: ByteArray) = box(
             "trak", fullBox("tkhd", 0, ByteArray(80)), *more,
-            box("mdia", fullBox("mdhd", 0, be32(77), be32(77), ByteArray(12)), hdlr(type, SECRET), box("minf", stbl(offset))),
+            box("mdia", fullBox("mdhd", 0, be32(77), be32(77), ByteArray(12)), hdlr(type, SECRET), box("minf", box("stbl", stbl(4, offset)))),
         )
         val reference = box("tref", box("auxl", be32(1)))
-        val file = join(
+        fun file(metadataAt: Int) = join(
             ftyp("avis"), box("mdat", ascii("tilemaskGPS!")),
             fullBox("meta", 0, hdlr("pict", ""), pitm(1), iinf(infe(1, "av01")), iloc(0, listOf(Place(1, 0, listOf(Extent(at.toLong(), 4)))))),
-            box("moov", fullBox("mvhd", 0, ByteArray(96)), trak("pict", at), trak("auxv", at + 4, reference), trak("meta", at + 8), box("udta", ascii(SECRET))),
+            box("moov", fullBox("mvhd", 0, ByteArray(96)), trak("pict", at), trak("auxv", at + 4, reference), trak("meta", metadataAt), box("udta", ascii(SECRET))),
         )
-        val result = clean(file)
+        val result = clean(file(at + 8))
         assertArrayEquals(join(ascii("tilemask"), ByteArray(4)), result.copyOfRange(at, at + 12))
         assertTrue(result.indexOf(reference) > 0)
         assertFalse(SECRET in result)
+        // Samples of the metadata in the data of a picture.
+        refused(file(at + 2))
     }
 
     private fun changed(id: Int, change: (Place) -> Place) =
@@ -227,7 +339,7 @@ class HeifTest {
         // One and the same range many times.
         val data = ftyp("heic").size + 8L
         val places = List(60_000) { Place(it + 2, 0, listOf(Extent(data + 4, 4_000_000))) }
-        refused(
+        clean(
             join(
                 ftyp("heic"), box("mdat", ascii("tile"), ByteArray(4_000_000)),
                 fullBox("meta", 0, pitm(1), iinf(infe(1, "hvc1")), iloc(0, listOf(Place(1, 0, listOf(Extent(data, 4)))) + places)),

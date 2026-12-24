@@ -36,9 +36,13 @@ class BoxesTest {
             join(be32(1), ascii("free"), be64(25), ByteArray(8)),
             join(be32(1), ascii("free"), be64(-1), ByteArray(8)),
             join(be32(1), ascii("free")),
-            join(box("free"), ByteArray(7)),
+            join(box("free"), ByteArray(6), bytes(1)),
         )
         for (data in broken) assertThrows(NotCleanable::class.java) { children(data) }
+    }
+
+    @Test fun aFewZerosAtTheEndAreAccepted() {
+        for (count in 1..7) assertEquals(1, children(join(box("free"), ByteArray(count))).size)
     }
 
     @Test fun anAbsurdNumberOfBoxesIsRefused() {
