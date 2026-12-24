@@ -85,6 +85,37 @@ class WebpTest {
         assertArrayEquals(webp(vp8x(0x20), picture), clean(webp(riffChunk("VP8X", data), picture)))
     }
 
+    @Test fun aSizeThatSaysEightMoreIsForgivenAfterAPicture() {
+        val whole = webp(vp8x(0), picture)
+        assertArrayEquals(whole, clean(join(ascii("RIFF"), le32(whole.size), whole.copyOfRange(8, whole.size))))
+        for (more in listOf(9, 20)) {
+            val cut = join(ascii("RIFF"), le32(whole.size - 8 + more), whole.copyOfRange(8, whole.size))
+            assertThrows(NotCleanable::class.java) { clean(cut) }
+        }
+        val empty = join(ascii("RIFF"), le32(webp(vp8x(0)).size), webp(vp8x(0)).copyOfRange(8, 30))
+        assertThrows(NotCleanable::class.java) { clean(empty) }
+    }
+
+    @Test fun aFileWithoutAPictureCannotBeCleaned() {
+        val alpha = riffChunk("ALPH", ascii("alpha"))
+        val files = listOf(
+            webp(),
+            webp(vp8x(0)),
+            webp(vp8x(0x20), profile, alpha),
+            webp(vp8x(0x02), riffChunk("ANIM", ByteArray(6))),
+            webp(vp8x(0x02), riffChunk("ANMF", join(ByteArray(16), alpha))),
+        )
+        for (file in files) assertThrows(NotCleanable::class.java) { clean(file) }
+    }
+
+    @Test fun theAnimationHeaderHasExactlySixBytes() {
+        val frame = riffChunk("ANMF", join(ByteArray(16), picture))
+        val anim = riffChunk("ANIM", ByteArray(6) { 1 })
+        val long = riffChunk("ANIM", join(ByteArray(6) { 1 }, ascii(SECRET)))
+        assertArrayEquals(webp(vp8x(2), anim, frame), clean(webp(vp8x(2), long, frame)))
+        assertThrows(NotCleanable::class.java) { clean(webp(vp8x(2), riffChunk("ANIM", ByteArray(5)), frame)) }
+    }
+
     @Test fun aBrokenPictureCannotBeCleaned() {
         val whole = webp(vp8x(0), picture)
         val broken = listOf(

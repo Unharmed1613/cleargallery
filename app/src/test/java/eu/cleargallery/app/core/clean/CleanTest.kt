@@ -18,7 +18,11 @@ import org.junit.rules.TemporaryFolder
 class CleanTest {
     @get:Rule val folder = TemporaryFolder()
 
-    private val gif = join(ascii("GIF89a"), le16(1), le16(1), bytes(0, 0, 0, 0x3B))
+    // One frame of one pixel without a color table.
+    private val gif = join(
+        ascii("GIF89a"), le16(1), le16(1), bytes(0, 0, 0),
+        bytes(0x2C), le16(0), le16(0), le16(1), le16(1), bytes(0, 2), subBlocks(bytes(0x44, 0x01)), bytes(0x3B),
+    )
     private fun target() = File(folder.root, "target")
 
     private fun ftyp(brand: String) = join(be32(24), ascii("ftyp$brand"), ByteArray(12))
@@ -43,6 +47,8 @@ class CleanTest {
         assertNull(formatOf(ascii("____ftyp")))
         assertNull(formatOf(ByteArray(0)))
         assertNull(formatOf(bytes(0xFF, 0xD8)))
+        // A raw picture of Canon (CR3).
+        assertNull(formatOf(ftyp("crx ")))
     }
 
     @Test fun eachPictureFormatIsCleanedIntoTheTarget() {

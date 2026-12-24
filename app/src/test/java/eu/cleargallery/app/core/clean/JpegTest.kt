@@ -140,10 +140,41 @@ class JpegTest {
         assertThrows(NotCleanable::class.java) { clean(join(segments, SOS.copyOf(5))) }
     }
 
-    @Test fun aPictureCutOffInTheImageDataIsKeptAsFarAsItGoes() {
+    @Test fun aPictureCutOffInTheImageDataCannotBeCleaned() {
         val start = join(SOI, DQT, SOF, DHT, SOS)
-        assertArrayEquals(join(start, bytes(1, 2, 3)), clean(join(start, bytes(1, 2, 3))))
-        assertArrayEquals(join(start, bytes(1, 2, 3)), clean(join(start, bytes(1, 2, 3, 0xFF))))
+        val cut = listOf(
+            start,
+            join(start, bytes(1, 2, 3)),
+            join(start, bytes(1, 2, 3, 0xFF)),
+            join(start, SCAN),
+            // Whatever was appended to a cut off picture would pass as image data.
+            join(start, SCAN, ascii(SECRET)),
+        )
+        for (file in cut) assertThrows(NotCleanable::class.java) { clean(file) }
+    }
+
+    @Test fun tablesAndHeadersHaveExactlyTheirSize() {
+        val two = segment(0xDB, join(ByteArray(65), bytes(0x11), ByteArray(128)))
+        val both = segment(0xC4, join(DHT.copyOfRange(4, DHT.size), bytes(0x11), ByteArray(16)))
+        val file = join(SOI, two, SOF, both, segment(0xDD, be16(4)), SOS, SCAN, EOI)
+        assertArrayEquals(file, clean(file))
+
+        fun longer(segment: ByteArray) = segment(segment[1].toInt() and 0xFF, join(segment.copyOfRange(4, segment.size), ascii(SECRET)))
+        fun shorter(segment: ByteArray) = segment(segment[1].toInt() and 0xFF, segment.copyOfRange(4, segment.size - 1))
+        val dri = segment(0xDD, be16(4))
+        val dac = segment(0xCC, bytes(0, 16))
+        for (part in listOf(DQT, DHT, dri, dac)) {
+            for (wrong in listOf(longer(part), shorter(part))) {
+                assertThrows(NotCleanable::class.java) { clean(jpeg(wrong)) }
+            }
+        }
+        for (wrong in listOf(longer(SOF), shorter(SOF), segment(0xC0, ByteArray(0)))) {
+            assertThrows(NotCleanable::class.java) { clean(join(SOI, DQT, wrong, DHT, SOS, SCAN, EOI)) }
+        }
+        for (wrong in listOf(longer(SOS), shorter(SOS), segment(0xDA, ByteArray(0)))) {
+            assertThrows(NotCleanable::class.java) { clean(join(SOI, DQT, SOF, DHT, wrong, SCAN, EOI)) }
+        }
+        assertThrows(NotCleanable::class.java) { clean(jpeg(segment(0xDB, join(bytes(0x20), ByteArray(64))))) }
     }
 
     @Test fun largeImageDataStaysByteForByte() {

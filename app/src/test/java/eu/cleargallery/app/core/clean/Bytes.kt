@@ -61,7 +61,8 @@ fun icc(number: Int, count: Int, data: String) = segment(0xE2, join(ascii("ICC_P
 
 val DQT = segment(0xDB, ByteArray(65) { it.toByte() })
 val SOF = segment(0xC0, bytes(8, 0, 16, 0, 16, 1, 1, 0x11, 0))
-val DHT = segment(0xC4, ByteArray(20) { (it * 3).toByte() })
+// One table with a code of 2 bits and two of 3 bits.
+val DHT = segment(0xC4, join(bytes(0, 0, 1, 2), ByteArray(13), bytes(5, 6, 7)))
 val SOS = segment(0xDA, bytes(1, 1, 0, 0, 63, 0))
 
 /** Entropy coded data with a stuffed FF and two restart markers. */

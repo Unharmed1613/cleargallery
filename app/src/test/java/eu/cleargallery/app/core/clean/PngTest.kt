@@ -8,10 +8,26 @@ class PngTest {
     private fun clean(file: ByteArray) = cleaned(file, ::cleanPng)
 
     private val plain = png(IHDR, IDAT, IEND)
+    private val fixedSizes = mapOf("cHRM" to 32, "gAMA" to 4, "sRGB" to 1, "cICP" to 4, "mDCV" to 24, "cLLI" to 8, "pHYs" to 9)
+
+    @Test fun aChunkOfTheWrongSizeCannotBeCleaned() {
+        for ((type, size) in fixedSizes + mapOf("acTL" to 8, "fcTL" to 26)) {
+            for (wrong in listOf(size - 1, size + 1)) {
+                assertThrows(type, NotCleanable::class.java) { clean(png(IHDR, chunk(type, ByteArray(wrong)), IDAT, IEND)) }
+            }
+        }
+        assertThrows(NotCleanable::class.java) { clean(png(IHDR, IHDR, IDAT, IEND)) }
+        assertThrows(NotCleanable::class.java) { clean(png(chunk("IHDR", ByteArray(14)), IDAT, IEND)) }
+    }
+
+    @Test fun aPictureWithoutImageDataCannotBeCleaned() {
+        assertThrows(NotCleanable::class.java) { clean(png(IHDR, IEND)) }
+    }
 
     @Test fun whatDrawsThePictureStays() {
-        val kept = listOf("PLTE", "tRNS", "cHRM", "gAMA", "iCCP", "sBIT", "sRGB", "cICP", "mDCV", "cLLI", "bKGD", "pHYs")
-        val file = png(IHDR, *kept.map { chunk(it, ascii(it)) }.toTypedArray(), IDAT, IDAT, IEND)
+        val free = listOf("PLTE", "tRNS", "iCCP", "sBIT", "bKGD").map { chunk(it, ascii(it)) }
+        val fixed = fixedSizes.map { (type, size) -> chunk(type, ByteArray(size)) }
+        val file = png(IHDR, *(free + fixed).toTypedArray(), IDAT, IDAT, IEND)
         assertArrayEquals(file, clean(file))
     }
 

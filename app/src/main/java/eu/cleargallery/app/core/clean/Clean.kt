@@ -25,6 +25,8 @@ fun formatOf(start: ByteArray): Format? {
         at(0, "RIFF") && at(8, "WEBP") -> Format.WEBP
         at(0, "GIF87a") || at(0, "GIF89a") -> Format.GIF
         at(4, "ftyp") && start.size >= START -> when (String(start, 8, 4, Charsets.ISO_8859_1)) {
+            // Canon CR3, a raw picture.
+            "crx " -> null
             in heifBrands -> Format.HEIF
             in avifBrands -> Format.AVIF
             else -> Format.MP4
@@ -37,8 +39,9 @@ fun formatOf(start: ByteArray): Format? {
 class NotCleanable(reason: String) : IOException(reason) // the reason never names the file
 
 /**
- * Writes [source] without anything that tells where, when and with what it was made. The picture
- * itself is not encoded again. If it fails, [target] does not exist afterwards.
+ * Writes [source] without the metadata about where, when and with what it was made. The picture
+ * itself is not encoded again. The color profile stays as it is, and it can name the maker of a
+ * device. If it fails, [target] does not exist afterwards.
  */
 fun clean(source: InputStream, target: File, checkActive: () -> Unit = {}) {
     var done = false
@@ -88,6 +91,8 @@ internal class Source(private val stream: InputStream, private val checkActive: 
         limit = maxOf(read, 0)
         return read > 0
     }
+
+    fun atEnd() = !fill()
 
     /** The next byte, or -1 at the end. */
     fun read(): Int = if (fill()) buffer[position++].toInt() and 0xFF else -1

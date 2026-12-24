@@ -59,22 +59,54 @@ internal fun cleanJpeg(source: InputStream, target: OutputStream, checkActive: (
             APP14 -> if (payload.startsWith(adobeName)) target.segment(APP14, payload.copyOf(minOf(payload.size, 12)))
             // The line count is dropped, so the frame has to name it itself.
             DNL -> if (lines == 0) throw NotCleanable("line count after the picture")
-            in tables -> target.segment(marker, payload)
+            in tables -> {
+                if (!isWhole(marker, payload)) throw NotCleanable("segment of the wrong size")
+                target.segment(marker, payload)
+            }
             in frames -> {
-                if (framed || payload.size < 6) throw NotCleanable("unexpected frame")
+                // Precision, height, width, the number of components and 3 bytes for each.
+                if (framed || payload.size < 6 || payload.size != 6 + 3 * payload.unsigned(5)) throw NotCleanable("unexpected frame")
                 framed = true
-                lines = payload[1].toInt() and 0xFF shl 8 or (payload[2].toInt() and 0xFF)
+                lines = payload.unsigned(1) shl 8 or payload.unsigned(2)
                 target.segment(marker, payload)
             }
             SOS -> {
                 if (!framed) throw NotCleanable("no frame")
+                // The number of components, 2 bytes for each and 3 more.
+                if (payload.isEmpty() || payload.size != 4 + 2 * payload.unsigned(0)) throw NotCleanable("unexpected scan")
                 scanned = true
                 target.segment(SOS, payload)
-                // A picture that is cut off here stays as far as it goes.
-                next = copyScan(input, target) ?: return
+                next = copyScan(input, target)
             }
         }
     }
+}
+
+private fun ByteArray.unsigned(at: Int) = this[at].toInt() and 0xFF
+
+/** Whether a segment of tables holds exactly what it announces, so that nothing else is in it. */
+private fun isWhole(marker: Int, payload: ByteArray): Boolean {
+    // DRI: one number.
+    if (marker == 0xDD) return payload.size == 2
+    var at = 0
+    while (at < payload.size) {
+        // Each table starts with its kind in the upper half and its number, 0 to 3, in the lower one.
+        val kind = payload.unsigned(at) shr 4
+        if (kind > 1 || payload.unsigned(at) and 0x0F > 3) return false
+        at += when (marker) {
+            // DAC: one value.
+            0xCC -> 2
+            // DQT: 64 values of 1 or 2 bytes.
+            0xDB -> 1 + 64 * (kind + 1)
+            // DHT: 16 counts and as many values as they add up to.
+            else -> {
+                if (at + 17 > payload.size) return false
+                17 + (1..16).sumOf { payload.unsigned(at + it) }
+            }
+        }
+    }
+    // Two kinds with four tables each are all there can be of DAC.
+    return at == payload.size && (marker != 0xCC || payload.size <= 16)
 }
 
 /** The code of the next marker. Like decoders, this passes over anything else between two segments. */
@@ -85,18 +117,19 @@ private fun nextMarker(input: Source): Int {
     return byte
 }
 
-/** Copies the image data of a scan. Returns the marker that ends it, or null if the file ends first. */
-private fun copyScan(input: Source, target: OutputStream): Int? {
+/**
+ * Copies the image data of a scan and returns the marker that ends it. A file that ends first is
+ * refused: whatever was appended to a cut off picture would pass as image data.
+ */
+private fun copyScan(input: Source, target: OutputStream): Int {
     while (true) {
-        var byte = input.read()
-        if (byte < 0) return null
+        var byte = input.byte()
         if (byte != 0xFF) {
             target.write(byte)
             continue
         }
         // Further FF before a marker only fill up.
-        while (byte == 0xFF) byte = input.read()
-        if (byte < 0) return null
+        while (byte == 0xFF) byte = input.byte()
         // A stuffed FF or a restart marker is part of the data.
         if (byte != 0 && byte !in 0xD0..0xD7) return byte
         target.marker(byte)

@@ -37,6 +37,31 @@ class GifTest {
         assertArrayEquals(join(head, loop, delay(10), frame(), trailer), clean(file))
     }
 
+    @Test fun xmpAsItIsWrittenGoes() {
+        // The XMP is not cut into sub blocks; a trailer of 258 bytes lets any reader find its end.
+        val magic = join(bytes(1), ByteArray(256) { (255 - it).toByte() }, bytes(0))
+        val xmp = join(bytes(0x21, 0xFF, 11), ascii("XMP DataXMP"), ascii("<x:xmpmeta>$SECRET ".repeat(40)), magic)
+        assertArrayEquals(animation, clean(join(head, loop, xmp, animation.copyOfRange(head.size + loop.size, animation.size))))
+    }
+
+    @Test fun zeroBytesBetweenBlocksAreSkipped() {
+        val file = join(head, bytes(0), delay(10), bytes(0, 0), frame(), bytes(0), trailer)
+        assertArrayEquals(join(head, delay(10), frame(), trailer), clean(file))
+    }
+
+    @Test fun aMissingTrailerAfterAFrameIsAdded() {
+        val whole = join(head, frame(), trailer)
+        for (end in listOf(ByteArray(0), bytes(0), delay(10), extension(0xFE, ascii(SECRET)))) {
+            assertArrayEquals(whole, clean(join(head, frame(), end)))
+        }
+    }
+
+    @Test fun aLoopIsSaidOnlyOnce() {
+        val twice = extension(0xFF, ascii("NETSCAPE2.0"), bytes(1, 0, 0), bytes(1, 7, 7), bytes(2, 1, 0, 0, 0), bytes(2, 9, 9, 9, 9))
+        val once = extension(0xFF, ascii("NETSCAPE2.0"), bytes(1, 0, 0), bytes(2, 1, 0, 0, 0))
+        assertArrayEquals(join(head, once, frame(), trailer), clean(join(head, twice, frame(), trailer)))
+    }
+
     @Test fun plainTextGoesWithItsControlBlock() {
         val text = extension(0x01, ByteArray(12), ascii(SECRET))
         val file = join(head, delay(10), text, frame(), trailer)
@@ -59,7 +84,9 @@ class GifTest {
             ascii("GIF89a"),
             ascii("GIF90a_______"),
             head.copyOf(head.size - 1),
-            join(head, frame()),
+            join(head, trailer),
+            join(head, delay(10)),
+            join(head, frame(), ascii(SECRET)),
             animation.copyOf(animation.size - 20),
             join(head, ascii(SECRET), trailer),
             join(head, extension(0xF9, ascii("abc")), frame(), trailer),

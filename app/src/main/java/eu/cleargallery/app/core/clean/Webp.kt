@@ -9,12 +9,14 @@ import java.nio.channels.Channels
 
 private const val VP8X_SIZE = 10
 private const val FRAME_HEADER = 16
+private const val ANIM_SIZE = 6
 
 /** The flags of VP8X that stay: color profile, transparency and animation. EXIF and XMP go. */
 private const val KEPT_FLAGS = 0x20 or 0x10 or 0x02
 private const val EXIF_FLAG = 0x08
 
 private val frameData = setOf("ALPH", "VP8 ", "VP8L")
+private val pictureData = setOf("VP8 ", "VP8L")
 
 private class Chunk(val type: String, val size: Long) {
     /** Chunks start at even positions. */
@@ -38,7 +40,10 @@ internal fun cleanWebp(source: InputStream, target: RandomAccessFile, checkActiv
     var exifSeen = false
     var orientation: Int? = null
     var first = true
+    var pictured = false
     while (left >= 8) {
+        // Some encoders count 8 bytes too many.
+        if (left == 8L && pictured && input.atEnd()) break
         checkActive()
         val chunk = input.chunk()
         left -= 8
@@ -61,14 +66,21 @@ internal fun cleanWebp(source: InputStream, target: RandomAccessFile, checkActiv
                 output.chunk(chunk.type, chunk.size)
                 input.copy(chunk.size, output)
                 output.pad(chunk.size)
+                if (chunk.type in pictureData) pictured = true
             }
-            "ANIM", "ICCP" -> {
+            "ANIM" -> {
+                if (chunk.size < ANIM_SIZE) throw NotCleanable("animation header too short")
+                output.chunk("ANIM", ANIM_SIZE.toLong())
+                output.write(input.bytes(ANIM_SIZE))
+                input.copy(chunk.size - ANIM_SIZE, null)
+            }
+            "ICCP" -> {
                 val data = input.block(chunk.size)
                 output.chunk(chunk.type, chunk.size)
                 output.write(data)
                 output.pad(chunk.size)
             }
-            "ANMF" -> copyFrame(input, chunk.size, target, output, checkActive)
+            "ANMF" -> if (copyFrame(input, chunk.size, target, output, checkActive)) pictured = true
             "EXIF" -> if (!exifSeen) {
                 exifSeen = true
                 orientation = exifOrientation(input.block(chunk.size))
@@ -80,6 +92,8 @@ internal fun cleanWebp(source: InputStream, target: RandomAccessFile, checkActiv
         input.copy(padding, null)
         first = false
     }
+
+    if (!pictured) throw NotCleanable("no picture")
 
     // A file without VP8X has no place for EXIF, and decoders do not look for it there.
     val rotation = orientation
@@ -96,13 +110,17 @@ internal fun cleanWebp(source: InputStream, target: RandomAccessFile, checkActiv
     target.patchSize(4, target.filePointer - 8)
 }
 
-/** A frame of an animation holds chunks of its own, of which only the picture stays. */
-private fun copyFrame(input: Source, size: Long, target: RandomAccessFile, output: OutputStream, checkActive: () -> Unit) {
+/**
+ * A frame of an animation holds chunks of its own, of which only the picture stays. Returns whether
+ * there was one.
+ */
+private fun copyFrame(input: Source, size: Long, target: RandomAccessFile, output: OutputStream, checkActive: () -> Unit): Boolean {
     if (size < FRAME_HEADER) throw NotCleanable("frame too short")
     val sizeAt = target.filePointer + 4
     output.chunk("ANMF", 0)
     output.write(input.bytes(FRAME_HEADER))
     var left = size - FRAME_HEADER
+    var pictured = false
     while (left >= 8) {
         checkActive()
         val chunk = input.chunk()
@@ -110,6 +128,7 @@ private fun copyFrame(input: Source, size: Long, target: RandomAccessFile, outpu
         if (chunk.size > left) throw NotCleanable("chunk too large")
         val padding = minOf(chunk.size and 1, left - chunk.size)
         left -= chunk.size + padding
+        if (chunk.type in pictureData) pictured = true
         if (chunk.type in frameData) {
             output.chunk(chunk.type, chunk.size)
             input.copy(chunk.size, output)
@@ -123,6 +142,7 @@ private fun copyFrame(input: Source, size: Long, target: RandomAccessFile, outpu
     val end = target.filePointer
     target.patchSize(sizeAt, end - sizeAt - 4)
     target.seek(end)
+    return pictured
 }
 
 private fun Source.chunk(): Chunk {

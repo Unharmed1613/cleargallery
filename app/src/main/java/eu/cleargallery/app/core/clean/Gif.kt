@@ -24,14 +24,20 @@ internal fun cleanGif(source: InputStream, target: OutputStream, checkActive: ()
     input.colorTable(screen[4].toInt(), target)
     // A control block belongs to the picture or text after it, so it waits for that.
     var control: ByteArray? = null
+    var pictured = false
     while (true) {
         checkActive()
-        when (input.byte()) {
-            TRAILER -> {
+        when (input.read()) {
+            // Padding that some encoders leave between blocks.
+            0 -> {}
+            // The trailer is sometimes missing; a file that ends between two blocks lacks nothing else.
+            TRAILER, -1 -> {
+                if (!pictured) throw NotCleanable("no picture")
                 target.write(TRAILER)
                 return
             }
             IMAGE -> {
+                pictured = true
                 control?.let { target.write(it) }
                 control = null
                 target.write(IMAGE)
@@ -91,11 +97,11 @@ private fun Source.application(target: OutputStream) {
     val name = bytes(size)
     if (String(name, Charsets.ISO_8859_1) !in loops) return subBlocks {}
     val kept = ByteArrayOutputStream()
+    val seen = mutableSetOf<Byte>()
     subBlocks {
-        // 1: how often the animation runs; 2: how much to buffer.
+        // 1: how often the animation runs; 2: how much to buffer. Once each is all there is to say.
         val known = (it.size == 3 && it[0] == 1.toByte()) || (it.size == 5 && it[0] == 2.toByte())
-        // Once each is all there is to say.
-        if (known && kept.size() < 10) kept.subBlock(it)
+        if (known && seen.add(it[0])) kept.subBlock(it)
     }
     target.write(EXTENSION)
     target.write(APPLICATION)
