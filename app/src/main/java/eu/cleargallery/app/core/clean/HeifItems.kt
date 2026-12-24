@@ -9,6 +9,8 @@ private val pictureProperties = setOf(
     "hvcC", "lhvC", "av1C", "a1op", "a1lx", "lsel", "tols", "oinf",
     // Size, layout and what an additional picture is for
     "ispe", "pixi", "pasp", "clap", "irot", "imir", "iscl", "rloc", "auxC", "rrtp",
+    // The cameras of a picture in 3D
+    "cmin", "cmex",
     // Color and brightness
     "colr", "clli", "mdcv", "cclv", "amve", "ndwt", "reve",
 )

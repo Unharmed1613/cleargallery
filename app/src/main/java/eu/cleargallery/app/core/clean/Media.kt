@@ -1,6 +1,7 @@
 package eu.cleargallery.app.core.clean
 
-private const val MAX_RANGES = 2_000_000
+/** 16 bytes each, and some more while they are sorted. */
+private const val MAX_RANGES = 500_000
 
 /** Parts of the file. */
 internal class Ranges {

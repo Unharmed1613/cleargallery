@@ -200,6 +200,37 @@ class Mp4Test {
         refused(movie(VIDEO, trak("vide", stsd(entry), stsc(1 to 1), stsz(10), stco(at), fullBox("saio", 0, be32(1), be32(at + 10)))))
     }
 
+    @Test fun theSetupOfAnUnknownCodecIsNotLost() {
+        fun picture(type: String, vararg more: ByteArray) = movie(VIDEO, video(entry = box(type, ByteArray(78), *more)))
+        fun sound(type: String, vararg more: ByteArray) =
+            movie(VIDEO, trak("soun", stsd(box(type, ByteArray(28), *more)), stsc(1 to 1), stsz(10), stco(at)))
+        val unknown = box("abcC", ascii(SECRET))
+        refused(picture("abcd", unknown))
+        refused(sound("abcd", unknown))
+        // Without one there is nothing to lose, and what is known to be metadata or padding can go.
+        clean(picture("abcd", box("colr", ascii("nclc"))))
+        for (file in listOf(picture("abcd", secretBox, secretMeta, box("free", ascii(SECRET))), picture("avc1", unknown), sound("mp4a", unknown))) {
+            val result = clean(file)
+            assertFalse(SECRET in result)
+            assertFalse("abcC" in result)
+        }
+        // Spatial sound of the iPhone, whose boxes are not published.
+        val kept = join(box("dapa", ascii("setup")), box("abcC", ascii("more")))
+        val spatial = clean(sound("apac", secretBox, kept, secretMeta, secretUuid))
+        assertTrue(spatial.indexOf(kept) > 0)
+        assertFalse(SECRET in spatial)
+        assertTrue(clean(picture("hvc1", box("cuvv", ascii("vivid")))).indexOf(box("cuvv", ascii("vivid"))) > 0)
+    }
+
+    @Test fun aLimitedNumberOfPartsIsKeptInMemory() {
+        val parts = Ranges()
+        for (index in 0 until 500_000L) parts.add(index * 3, index * 3 + 1)
+        // A neighbour of the last one needs no more room.
+        parts.add(1_499_998, 1_499_999)
+        assertEquals(500_000, parts.size)
+        assertThrows(NotCleanable::class.java) { parts.add(1_500_001, 1_500_002) }
+    }
+
     @Test fun dataInOtherFilesIsRefused() {
         fun file(vararg entries: ByteArray) = movie(
             VIDEO,

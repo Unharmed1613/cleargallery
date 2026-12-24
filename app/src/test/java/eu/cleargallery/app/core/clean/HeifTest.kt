@@ -177,6 +177,12 @@ class HeifTest {
         refused(heif(properties = iprp(join(be16(1), bytes(1, 7)))))
     }
 
+    @Test fun theCameraOfAPictureIn3dStays() {
+        val container = box("ipco", fullBox("cmin", 0, ascii("inner")), fullBox("cmex", 0, ascii("outer")))
+        val properties = box("iprp", container, fullBox("ipma", 0, be32(1), be16(1), bytes(2, 0x81, 0x82)))
+        assertTrue(clean(heif(properties = properties)).indexOf(properties) > 0)
+    }
+
     @Test fun aReferenceToAnUnknownItemIsRefused() {
         fun iref(type: String, from: Int, vararg to: Int) =
             fullBox("iref", 0, box(type, be16(from), be16(to.size), *to.map(::be16).toTypedArray()))

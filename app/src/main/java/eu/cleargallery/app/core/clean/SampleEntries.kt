@@ -10,7 +10,7 @@ private const val AUDIO_ENTRY = 28
 private val inEntry = setOf(
     // Video
     "avcC", "hvcC", "lhvC", "mvcC", "vvcC", "evcC", "av1C", "vpcC", "dvcC", "dvvC", "dvwC", "avcE", "hvcE", "apvC",
-    "d263", "bitr", "glbl", "SMI ", "jp2h", "colr", "pasp", "clap", "clli", "mdcv", "cclv", "amve", "SmDm", "CoLL", "fiel", "gama",
+    "d263", "bitr", "glbl", "SMI ", "jp2h", "colr", "pasp", "clap", "clli", "mdcv", "cclv", "amve", "cuvv", "SmDm", "CoLL", "fiel", "gama",
     "btrt", "ccst", "auxi", "st3d", "sv3d", "vexu", "hfov",
     // Sound
     "esds", "wave", "chan", "chnl", "pcmC", "srat", "damr", "dac3", "dec3", "dac4", "dOps", "dfLa", "alac", "ddts", "udts", "dmlp",
@@ -18,6 +18,26 @@ private val inEntry = setOf(
     // Encryption
     "sinf",
 )
+
+/**
+ * The codecs whose setup is in one of these boxes, or that need none. In others an unknown box could
+ * be the setup, without which nobody can play the track.
+ */
+private val knownCodecs = setOf(
+    // Video
+    "avc1", "avc2", "avc3", "avc4", "dva1", "dvav", "hvc1", "hev1", "dvh1", "dvhe", "lhv1", "lhe1", "vvc1", "vvi1", "evc1",
+    "av01", "dav1", "vp08", "vp09", "apv1", "mp4v", "s263", "mjp2",
+    // Sound
+    "mp4a", "ac-3", "ec-3", "ac-4", "Opus", "fLaC", "alac", "samr", "sawb", "sawp", "dtsc", "dtse", "dtsh", "dtsl", "dtsx",
+    "mlpa", "mha1", "mha2", "mhm1", "mhm2", "iamf",
+    "ulaw", "alaw", "in24", "in32", "fl32", "fl64", "raw ", "NONE", "sowt", "twos", "lpcm", "ipcm", "fpcm",
+)
+
+/** Spatial sound of the iPhone, next to AAC. Its boxes are not published, so they stay. */
+private const val SPATIAL = "apac"
+
+private val metadata = setOf("udta", "meta", "uuid")
+private val droppable = setOf("udta", "meta", "free", "skip", "wide")
 
 /** Videos made of photos in a format that can hold metadata in each of them. */
 private val photoEntries = setOf("jpeg", "mjpa", "mjpb", "mjpg", "dmb1", "AVDJ", "AVRn", "png ", "tiff", "gif ")
@@ -53,12 +73,22 @@ private val pictureRule = SampleRule { _, common, named ->
     named
 }
 
+/** Blanks the boxes in [entry] that nobody needs to play it. */
+private fun BoxFile.cleanEntryBoxes(entry: Box, children: List<Box>) {
+    if (entry.type == SPATIAL) {
+        children.forEach { if (it.type in metadata) blank(it) }
+        return
+    }
+    if (entry.type !in knownCodecs && children.any { it.type !in inEntry && it.type !in droppable }) throw NotCleanable("unknown codec")
+    blankOthers(children, inEntry)
+}
+
 private fun BoxFile.cleanVideoEntry(entry: Box) {
     if (entry.type in photoEntries) throw NotCleanable("a video made of photos")
     val name = entry.payload + COMPRESSOR_NAME
     zero(name, name + COMPRESSOR_NAME_SIZE)
     val children = children(entry.payload + VIDEO_ENTRY, entry.end)
-    blankOthers(children, inEntry)
+    cleanEntryBoxes(entry, children)
     for (box in children) {
         if (entry.type == "mp4v" && box.type == "esds" && objectType(box) in photoCodes) throw NotCleanable("a video made of photos")
         // The name of the tool that made a video of 360 degrees.
@@ -114,7 +144,7 @@ private fun BoxFile.cleanSoundEntry(entry: Box, descriptionVersion: Long): Frame
         else -> throw NotCleanable("unknown version")
     }
     val children = children(fields.position, entry.end)
-    blankOthers(children, inEntry)
+    cleanEntryBoxes(entry, children)
 
     val packed = if (samples > 0 && bytes > 0) Frames(samples, bytes, entry.type in uncompressed) else null
     if (entry.type !in uncompressed) return packed
