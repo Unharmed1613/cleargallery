@@ -1,13 +1,16 @@
 package eu.cleargallery.app.ui
 
+import eu.cleargallery.app.Message
 import eu.cleargallery.app.Messenger
 import eu.cleargallery.app.ShareHolder
+import eu.cleargallery.app.ShareMessage
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.core.ShareOptions
 import eu.cleargallery.app.core.item
 import eu.cleargallery.app.data.Shared
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -26,12 +29,14 @@ class ShareSheetTest {
     private class Screen(scope: TestScope, asIs: (MediaItem) -> Shared) {
         /** Runs while the version is asked. */
         var asking: suspend () -> Unit = {}
+        var version = "a"
+        val said = mutableListOf<Message>()
         val holder = ShareHolder(
             scope = scope.backgroundScope,
-            messenger = Messenger(scope.backgroundScope) { false },
+            messenger = Messenger(scope.backgroundScope) { said += it; false },
             version = {
                 asking()
-                "a"
+                version
             },
             prepare = { _, _, _, _ -> error("Nothing is copied here") },
             asIs = asIs,
@@ -78,6 +83,33 @@ class ShareSheetTest {
         screen.asking = {}
         screen.share(two)
         answer.complete(Unit)
+        assertEquals(listOf(out), sent)
+        assertNull(screen.holder.ready.value)
+    }
+
+    @Test fun aStaleListIsNotSentAndTheNextOneIs() = test {
+        val screen = Screen(this, ::asIs)
+        screen.share(two)
+        screen.version = "b"
+        val sent = mutableListOf<List<Shared>>()
+        backgroundScope.launch { handOut(screen.holder) { sent += it } }
+        assertEquals(emptyList<List<Shared>>(), sent)
+        assertNull(screen.holder.ready.value)
+        assertEquals(listOf<Message>(ShareMessage(failed = 0, stale = true)), screen.said)
+        screen.version = "a"
+        screen.share(two)
+        assertEquals(listOf(out), sent)
+    }
+
+    @Test fun whatWasBeingCheckedWhenTheScreenWentAwayGoesOutLater() = test {
+        val screen = Screen(this, ::asIs)
+        screen.share(two)
+        screen.asking = { awaitCancellation() }
+        val sent = mutableListOf<List<Shared>>()
+        backgroundScope.launch { handOut(screen.holder) { sent += it } }.cancel()
+        assertEquals(emptyList<List<Shared>>(), sent)
+        screen.asking = {}
+        backgroundScope.launch { handOut(screen.holder) { sent += it } }
         assertEquals(listOf(out), sent)
         assertNull(screen.holder.ready.value)
     }

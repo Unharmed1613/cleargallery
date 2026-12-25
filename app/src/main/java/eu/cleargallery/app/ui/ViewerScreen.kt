@@ -385,7 +385,7 @@ private fun Viewer(
                         model.video.pause()
                         position.current?.let { open ->
                             val version = position.version
-                            model.withItem(open, version) { model.shares.open(listOf(it), version) }
+                            model.withItem(open, version) { model.share(listOf(it), version) }
                         }
                     },
                 )

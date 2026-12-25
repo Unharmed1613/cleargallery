@@ -165,6 +165,10 @@ private fun SizeRow(selected: ShareSize, onSelect: (ShareSize) -> Unit) {
                 onClick = { onSelect(size) },
                 shape = SegmentedButtonDefaults.itemShape(index, ShareSize.entries.size),
                 colors = segmentColors(),
+                // In large letters on a narrow phone the words need all the room. The color shows what is
+                // chosen, and TalkBack says it.
+                icon = {},
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(size.label)) }
         }

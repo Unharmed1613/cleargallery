@@ -157,8 +157,8 @@
         <item quantity="one">%d Element lässt sich nicht bereinigen</item>
         <item quantity="other">%d Elemente lassen sich nicht bereinigen</item>
     </plurals>
-    <string name="not_clean_text">Standort und Kameradaten können noch darin stehen.</string>
-    <string name="share_without_them">Ohne sie teilen</string>
+    <string name="not_clean_text">Standort und Kameradaten können noch enthalten sein.</string>
+    <string name="share_without_them">Nur die anderen teilen</string>
     <string name="share_unchanged">Unverändert teilen</string>
     <plurals name="not_shared">
         <item quantity="one">%d Element ließ sich nicht vorbereiten.</item>

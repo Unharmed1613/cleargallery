@@ -159,8 +159,8 @@
         <item quantity="one">%d item cannot be cleaned</item>
         <item quantity="other">%d items cannot be cleaned</item>
     </plurals>
-    <string name="not_clean_text">Place and camera data may still be in it.</string>
-    <string name="share_without_them">Share without them</string>
+    <string name="not_clean_text">Place and camera data may still be included.</string>
+    <string name="share_without_them">Share only the others</string>
     <string name="share_unchanged">Share unchanged</string>
     <plurals name="not_shared">
         <item quantity="one">%d item could not be prepared.</item>

@@ -518,13 +518,18 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         },
     )
 
+    private val sheets = Sheets(shares, albums)
+
+    /** Opens the share sheet for [items], read under the library version [version]. */
+    fun share(items: List<MediaItem>, version: String?) = sheets.share(items, version)
+
     /** Opens the album sheet for the selected items. */
-    fun chooseAlbum() = albums.choose(picked)
+    fun chooseAlbum() = sheets.album(picked)
 
     /** Opens the album sheet for the item the single view shows. */
     fun chooseAlbum(shown: MediaItem, version: String?) {
         if (viewer?.isTooSoonToDelete() == true) return
-        albums.choose(Picked(setOf(shown.id), version))
+        sheets.album(Picked(setOf(shown.id), version))
     }
 
     /** What is wrong with renaming [item] to [base], see [renameProblem]. */

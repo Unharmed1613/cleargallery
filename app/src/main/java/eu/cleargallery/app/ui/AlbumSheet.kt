@@ -77,7 +77,9 @@ private val MoveLimit.reason get() = when (this) {
 @Composable
 fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
     val open by model.albums.choice.collectAsStateWithLifecycle()
-    val choice = open ?: return
+    val sharing by model.shares.choice.collectAsStateWithLifecycle()
+    // What this sheet shows is worked out off the main thread, so it goes later than the share sheet comes.
+    val choice = open.takeIf { sharing == null } ?: return
     val hidden by model.hidden.collectAsStateWithLifecycle()
     val colors = LocalClearColors.current
     var wanted by rememberSaveable { mutableStateOf(Placement.MOVE) }
