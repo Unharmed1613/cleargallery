@@ -20,7 +20,7 @@ fun smallSize(width: Int, height: Int): Pair<Int, Int>? {
 
 /**
  * What a shrunk photo takes at most. Counted as well for one that turns out to keep its size, which is
- * small in its measures.
+ * small already, or animated.
  */
 private const val SMALL_BYTES = 4L * 1024 * 1024
 

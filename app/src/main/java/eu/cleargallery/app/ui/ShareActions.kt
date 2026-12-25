@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.MediaStore
+import android.util.Log
 import android.widget.Toast
 import androidx.core.net.toUri
 import eu.cleargallery.app.R
@@ -12,6 +13,8 @@ import eu.cleargallery.app.core.Kind
 import eu.cleargallery.app.core.MediaItem
 import eu.cleargallery.app.data.Shared
 import eu.cleargallery.app.data.uri
+
+private const val TAG = "ShareActions"
 
 /** More cannot be handed over to another app reliably. */
 private const val SHARE_LIMIT = 500
@@ -88,11 +91,14 @@ internal fun Context.tooManyToShare(count: Int): Boolean {
     return true
 }
 
-/** Opens Android's share sheet. */
-internal fun Context.share(items: List<MediaItem>) {
-    if (items.isEmpty() || tooManyToShare(items.size)) return
-    val unchanged = items.map { Shared(it, it.uri().toString()) }
-    startActivity(Intent.createChooser(shareIntent(unchanged), null))
+/** Opens Android's share sheet and tells whether that worked. */
+internal fun Context.openChooser(items: List<Shared>): Boolean = try {
+    startActivity(Intent.createChooser(shareIntent(items), null))
+    true
+} catch (e: RuntimeException) {
+    // Android wraps it in one of these if the intent is too large, too.
+    Log.w(TAG, "Opening the share sheet failed: ${e.javaClass.simpleName}")
+    false
 }
 
 internal fun Context.useAs(item: MediaItem) {

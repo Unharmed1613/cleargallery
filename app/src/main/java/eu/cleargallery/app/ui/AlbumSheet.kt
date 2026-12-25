@@ -20,6 +20,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonColors
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -129,7 +130,6 @@ fun AlbumSheet(model: GalleryViewModel, access: ChangeAccess) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PlacementRow(selected: Placement, mayMove: Boolean, onSelect: (Placement) -> Unit) {
-    val colors = LocalClearColors.current
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)) {
         Placement.entries.forEachIndexed { index, placement ->
             SegmentedButton(
@@ -137,22 +137,30 @@ private fun PlacementRow(selected: Placement, mayMove: Boolean, onSelect: (Place
                 onClick = { onSelect(placement) },
                 shape = SegmentedButtonDefaults.itemShape(index, Placement.entries.size),
                 enabled = placement == Placement.COPY || mayMove,
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = colors.tint,
-                    activeContentColor = colors.heading,
-                    activeBorderColor = colors.mark,
-                    inactiveContainerColor = colors.raised,
-                    inactiveContentColor = colors.body,
-                    inactiveBorderColor = colors.mark,
-                    // Only what is not chosen can be blocked.
-                    disabledInactiveContainerColor = colors.raised,
-                    disabledInactiveContentColor = colors.body.copy(alpha = 0.6f),
-                    disabledInactiveBorderColor = colors.mark.copy(alpha = 0.4f),
-                ),
+                colors = segmentColors(),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(placement.label)) }
         }
     }
+}
+
+/** How the parts of a choice look in a sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun segmentColors(): SegmentedButtonColors {
+    val colors = LocalClearColors.current
+    return SegmentedButtonDefaults.colors(
+        activeContainerColor = colors.tint,
+        activeContentColor = colors.heading,
+        activeBorderColor = colors.mark,
+        inactiveContainerColor = colors.raised,
+        inactiveContentColor = colors.body,
+        inactiveBorderColor = colors.mark,
+        // Only what is not chosen can be blocked.
+        disabledInactiveContainerColor = colors.raised,
+        disabledInactiveContentColor = colors.body.copy(alpha = 0.6f),
+        disabledInactiveBorderColor = colors.mark.copy(alpha = 0.4f),
+    )
 }
 
 @Composable

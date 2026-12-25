@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +17,9 @@ import eu.cleargallery.app.ui.ChangeRequests
 import eu.cleargallery.app.ui.HomeScreen
 import eu.cleargallery.app.ui.MediaAccessOffer
 import eu.cleargallery.app.ui.ProgressDialog
+import eu.cleargallery.app.ui.ShareHandover
+import eu.cleargallery.app.ui.ShareQuestion
+import eu.cleargallery.app.ui.ShareSheet
 import eu.cleargallery.app.ui.TrashRequests
 import eu.cleargallery.app.ui.ViewerScreen
 import eu.cleargallery.app.ui.mediaAccess
@@ -41,7 +45,10 @@ class MainActivity : ComponentActivity() {
                     val viewed by gallery.viewedId.collectAsStateWithLifecycle()
                     if (viewed == null) HomeScreen(gallery, access, trash) else ViewerScreen(gallery, trash, changes)
                     AlbumSheet(gallery, changes)
-                    ProgressDialog(gallery)
+                    ShareSheet(gallery)
+                    RunningWork(gallery)
+                    ShareQuestion(gallery)
+                    ShareHandover(gallery)
                     MediaAccessOffer(gallery)
                 }
             }
@@ -55,5 +62,16 @@ class MainActivity : ComponentActivity() {
         // The day or the time zone can have changed while the app was away.
         gallery.refreshCalendar()
         if (access != Access.NONE) (application as ClearGalleryApp).media.refresh()
+    }
+}
+
+/** How far a change of the library and the preparing of a share are. */
+@Composable
+private fun RunningWork(gallery: GalleryViewModel) {
+    val change by gallery.progress.collectAsStateWithLifecycle()
+    change?.let { ProgressDialog(it.done, it.total, it.startedAt, title = null, onCancel = gallery::cancelChange) }
+    val share by gallery.shares.progress.collectAsStateWithLifecycle()
+    share?.let {
+        ProgressDialog(it.done, it.total, it.startedAt, R.string.share_preparing, onCancel = gallery.shares::cancel)
     }
 }

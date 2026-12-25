@@ -411,10 +411,11 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
 
     private suspend fun liveVersion(): String? = withContext(Dispatchers.IO) { media.version() }
 
-    fun withSelection(use: (List<MediaItem>) -> Unit) {
+    /** Gives [use] the selected items and the library version they were picked under. */
+    fun withSelection(use: (List<MediaItem>, String?) -> Unit) {
         val picked = picked
         val pick = picker(picked.ids, picked.version)
-        trasher.withCurrent(picked.version, ::liveVersion) { use(pick()) }
+        trasher.withCurrent(picked.version, ::liveVersion) { use(pick(), picked.version) }
     }
 
     fun withItem(shown: MediaItem, version: String?, use: (MediaItem) -> Unit) {
@@ -498,6 +499,9 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         prepare = { items, options, holds, onDone -> app.shareWriter.prepare(items, options, holds, onDone) },
         asIs = { Shared(it, it.uri().toString()) },
     )
+
+    /** Says that [count] items were ready but could not be handed over. */
+    fun sharingFailed(count: Int) = messenger.tell(ShareMessage(failed = count))
 
     /** The album sheet, see [AlbumChooser]. */
     val albums: AlbumChooser = AlbumChooser(

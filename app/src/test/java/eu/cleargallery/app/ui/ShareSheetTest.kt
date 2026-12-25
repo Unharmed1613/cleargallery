@@ -1,0 +1,84 @@
+package eu.cleargallery.app.ui
+
+import eu.cleargallery.app.Messenger
+import eu.cleargallery.app.ShareHolder
+import eu.cleargallery.app.core.MediaItem
+import eu.cleargallery.app.core.ShareOptions
+import eu.cleargallery.app.core.item
+import eu.cleargallery.app.data.Shared
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ShareSheetTest {
+    private val two = listOf(item(1, 1), item(2, 2))
+    private val out = two.map(::asIs)
+
+    private fun asIs(item: MediaItem) = Shared(item, "asis:${item.id}")
+
+    private class Screen(scope: TestScope, asIs: (MediaItem) -> Shared) {
+        /** Runs while the version is asked. */
+        var asking: suspend () -> Unit = {}
+        val holder = ShareHolder(
+            scope = scope.backgroundScope,
+            messenger = Messenger(scope.backgroundScope) { false },
+            version = {
+                asking()
+                "a"
+            },
+            prepare = { _, _, _, _ -> error("Nothing is copied here") },
+            asIs = asIs,
+            clock = { 0 },
+        )
+
+        fun share(items: List<MediaItem>) {
+            holder.open(items, "a")
+            holder.start(ShareOptions(clean = false))
+        }
+    }
+
+    private fun test(run: suspend TestScope.() -> Unit) = runTest(UnconfinedTestDispatcher()) { run() }
+
+    @Test fun whatIsReadyGoesOutOnceAlsoAfterComingBack() = test {
+        val screen = Screen(this, ::asIs)
+        val sent = mutableListOf<List<Shared>>()
+        val before = backgroundScope.launch { handOut(screen.holder) { sent += it } }
+        screen.share(two)
+        assertEquals(listOf(out), sent)
+        before.cancel()
+        backgroundScope.launch { handOut(screen.holder) { sent += it } }
+        assertEquals(listOf(out), sent)
+        // The same again is another share.
+        screen.share(two)
+        assertEquals(listOf(out, out), sent)
+    }
+
+    @Test fun whatGotReadyInTheBackgroundWaitsForTheScreen() = test {
+        val screen = Screen(this, ::asIs)
+        screen.share(two)
+        val sent = mutableListOf<List<Shared>>()
+        backgroundScope.launch { handOut(screen.holder) { sent += it } }
+        assertEquals(listOf(out), sent)
+    }
+
+    @Test fun anEqualListThatCameMeanwhileIsNotLeftLying() = test {
+        val screen = Screen(this, ::asIs)
+        screen.share(two)
+        val answer = CompletableDeferred<Unit>()
+        screen.asking = { answer.await() }
+        val sent = mutableListOf<List<Shared>>()
+        backgroundScope.launch { handOut(screen.holder) { sent += it } }
+        screen.asking = {}
+        screen.share(two)
+        answer.complete(Unit)
+        assertEquals(listOf(out), sent)
+        assertNull(screen.holder.ready.value)
+    }
+}

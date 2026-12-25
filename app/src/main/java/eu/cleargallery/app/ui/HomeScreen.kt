@@ -475,7 +475,7 @@ private fun ActionBar(model: GalleryViewModel, trash: TrashRequests) {
     val marked = remember(selection, favorites) { selection.all { it in favorites } }
     NavigationBar(containerColor = colors.raised) {
         BarButton(R.drawable.ic_share, R.string.share) {
-            if (!context.tooManyToShare(selection.size)) model.withSelection(context::share)
+            if (!context.tooManyToShare(selection.size)) model.withSelection(model.shares::open)
         }
         BarButton(if (marked) R.drawable.ic_heart else R.drawable.ic_heart_outline, R.string.favorite) {
             model.toggleFavorite()

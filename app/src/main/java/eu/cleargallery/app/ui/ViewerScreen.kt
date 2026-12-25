@@ -384,7 +384,8 @@ private fun Viewer(
                     modifier = Modifier.weight(1f).clickable(role = Role.Button) {
                         model.video.pause()
                         position.current?.let { open ->
-                            model.withItem(open, position.version) { context.share(listOf(it)) }
+                            val version = position.version
+                            model.withItem(open, version) { model.shares.open(listOf(it), version) }
                         }
                     },
                 )
