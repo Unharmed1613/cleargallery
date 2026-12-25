@@ -1,10 +1,12 @@
 # Was beim Teilen in der Datei bleibt
 
-Geprüft am 25.12.2026 für Version 1.2. Bei allen geprüften Dateien fehlen Ort, Hersteller und Modell in der bereinigten Kopie, und Bild und Ton sind unverändert. 100 Fotos zu bereinigen dauert rund 10 Sekunden und liegt damit genau an der Grenze des Ziels. Was offen blieb, steht am Ende.
+Geprüft am 25.12.2026 für Version 1.2. Bei allen geprüften Dateien fehlen Ort, Hersteller und Modell in der bereinigten Kopie, und Bild und Ton sind unverändert. 100 Fotos zu bereinigen dauert 3 bis 6 Sekunden, das Ziel war unter 10. Was offen blieb, steht am Ende.
 
 ## Gerät und Testdateien
 
-- Emulator `Clearapps_Dev_Pixel_9` (Pixel 9, 3072 MB Arbeitsspeicher), Debug-Build des Stands 831e47f, Deutsch, dunkles Design.
+- Emulator `Clearapps_Dev_Pixel_9` (Pixel 9, 3072 MB Arbeitsspeicher), Deutsch, dunkles Design, wo nichts anderes steht.
+- Zwei Durchgänge: der erste mit dem Stand 831e47f, der zweite mit 6aadde8, nachdem die Funde des ersten behoben waren. Was nur im ersten geprüft wurde, ist mit „erster Durchgang“ gekennzeichnet.
+- Im zweiten Durchgang lief neben dem Debug-Build auch der Release-Code, siehe unten.
 - Auf dem Emulator liefen gleichzeitig Tests anderer Apps. cleargallery lief deshalb auf einem eigenen virtuellen Bildschirm mit 1080 x 2160 Pixeln. „Gedreht“ heißt hier: Breite und Höhe dieses Bildschirms vertauscht.
 - `tools/make-test-media.py --share` erzeugt zwölf Dateien, alle mit Ort am Brandenburger Tor, Hersteller „cleargallery-maker“ und Modell „cleargallery-model“. Ausnahme ist das GIF: Es trägt nur Hersteller und Modell in einem Kommentar.
 - Dazu kamen ein selbst gebautes Ultra-HDR-Foto und ein zweites `share-large.jpg` mit anderen Farben in einem zweiten Ordner. Beide erzeugt das Skript nicht.
@@ -32,7 +34,7 @@ Alle 14 Dateien zusammen ausgewählt und geteilt, bis Android fragt, an welche A
 | Ultra HDR | keine, die Gain Map ist auch weg | sichtbares Bild gleich |
 | MP4 | keine | gleich, 100 Bilder, kein Fehler |
 | MOV | keine | gleich, 100 Bilder, kein Fehler |
-| WebM und TIFF (als DNG benannt) | Rückfrage „2 Elemente lassen sich nicht bereinigen“ | „Ohne sie teilen“ gibt 12 Dateien weiter, „Unverändert teilen“ alle 14 |
+| WebM und TIFF (als DNG benannt) | Rückfrage „2 Elemente lassen sich nicht bereinigen“ | „Nur die anderen teilen“ gibt 12 Dateien weiter, „Unverändert teilen“ alle 14 (Letzteres erster Durchgang) |
 
 ## Größe „Verkleinert“
 
@@ -44,14 +46,20 @@ Alle 14 Dateien zusammen ausgewählt und geteilt, bis Android fragt, an welche A
 | Ultra HDR | keine Angaben, keine Gain Map | Angaben sind da, die Gain Map bleibt |
 | GIF | unverändert groß und bewegt | geht als Original hinaus |
 | Schon kleine Fotos und Videos | wie bei „Original“ bereinigt | gehen als Original hinaus |
-| WebM | Rückfrage | geht als Original hinaus |
-| TIFF | fehlt, mit der Meldung „1 Element ließ sich nicht vorbereiten“ | fehlt ebenfalls (13 von 14 kommen an) |
+| WebM und TIFF | Rückfrage | gehen als Original hinaus |
 
-Das TIFF kann Android nicht dekodieren und deshalb nicht verkleinern. Es wird dann ohne Rückfrage weggelassen.
+Das TIFF kann Android nicht dekodieren und deshalb nicht verkleinern. Im ersten Durchgang fiel es ohne Rückfrage weg, das ist behoben. Allein geteilt fragt die App ebenfalls nach, dann nur mit „Abbrechen“ und „Unverändert teilen“.
 
-Bei ausgeschaltetem Bereinigen und „Original“ entsteht keine Kopie, alle 14 Dateien werden angeboten.
+Bei ausgeschaltetem Bereinigen und „Original“ entsteht keine Kopie, alle 14 Dateien werden angeboten (erster Durchgang). Mit 500 Fotos auf einmal öffnet sich die Auswahl ebenfalls, ohne Absturz.
 
-## Unterbrechen
+## Release-Code
+
+Ein vorübergehender Build mit denselben R8-Einstellungen wie der Release, aber mit Debug-Signatur und eigenem Paketnamen. Damit die Kopien lesbar waren, war er als debuggable gekennzeichnet; der Programmcode (`classes.dex`) ist mit und ohne diese Kennzeichnung gleich.
+
+- Alle 14 Dateien bereinigt mit „Original“ und unbereinigt mit „Verkleinert“: Die Kopien sind Byte für Byte gleich mit denen des Debug-Builds.
+- Kein Absturz. Der Build ist wieder deinstalliert.
+
+## Unterbrechen (erster Durchgang)
 
 | Was | Ergebnis |
 |---|---|
@@ -63,13 +71,22 @@ Bei ausgeschaltetem Bereinigen und „Original“ entsteht keine Kopie, alle 14 
 
 | Was | Ergebnis |
 |---|---|
-| Einstellungen im Blatt nach dem Drehen | bleiben |
+| Einstellungen im Blatt nach dem Drehen (erster Durchgang) | bleiben |
 | Blatt neu geöffnet | wieder Bereinigen an und „Original“ |
-| Blatt, Schrift 200 %, hochkant und gedreht | alles lesbar, gedreht lässt es sich bis „Teilen“ rollen |
-| „Verkleinert“, Schrift 200 %, 411 dp breit | passt in eine Zeile |
-| „Verkleinert“, Schrift 200 %, 360 dp breit | bricht nicht um, aber das letzte „t“ stößt an den runden Rand |
-| Rückfrage, Schrift 200 %, hochkant und gedreht | die drei Knöpfe stehen untereinander, der Text darüber rollt |
-| Fortschritt, Schrift 200 %, hochkant und gedreht | alles lesbar |
+| Blatt, Schrift 200 %, hochkant und gedreht (gedreht: erster Durchgang) | alles lesbar, gedreht lässt es sich bis „Teilen“ rollen |
+| „Verkleinert“, Schrift 200 %, 411 dp breit (erster Durchgang) | passt in eine Zeile |
+| „Verkleinert“, Schrift 200 %, 360 dp breit | passt in eine Zeile, mit Abstand zum runden Rand |
+| Rückfrage, Schrift 200 %, hochkant und gedreht (gedreht: erster Durchgang) | die drei Knöpfe stehen untereinander, der Text darüber rollt. Bei 360 dp bricht „Nur die anderen teilen“ in zwei Zeilen um |
+| Fortschritt, Schrift 200 %, hochkant und gedreht (erster Durchgang) | alles lesbar |
+| Blatt, Rückfrage und Fortschritt auf Englisch | richtig |
+| Blatt, Rückfrage und Fortschritt von rechts nach links (App-Sprache Arabisch, Texte bleiben Englisch) | richtig gespiegelt |
+| Blatt und Rückfrage im hellen Design | alles lesbar |
+
+Für TalkBack wurde der Baum der Bedienungshilfen ausgelesen, TalkBack selbst lief nicht. Die Schalterzeile ist ein einziges ankreuzbares Element mit ihrem Text, „Original“ und „Verkleinert“ sind ankreuzbar, alle Knöpfe haben Namen. Überschriften zeigt dieser Auszug nicht an, im Code sind sie gesetzt. Die Fläche über dem Blatt heißt dort „Tabelle schließen“. Der Text steht nicht in der App, er kommt vermutlich aus der Material-Bibliothek.
+
+## Drumherum
+
+Mit eigenen Testbildern: Löschen und Rückgängig, Verschieben in ein Album und Rückgängig, „Verwenden als“ öffnet die Auswahl. Alles in Ordnung.
 
 ## Tempo
 
@@ -77,19 +94,20 @@ Fotos mit 4000 x 3000 Pixeln und 4,4 MB aus `tools/make-test-media.py --tempo`. 
 
 | Was | Ziel | Ergebnis |
 |---|---|---|
-| 100 Fotos bereinigen | unter 10 s | 9,7 / 9,9 / 10,3 / 11,4 s |
-| Ein Foto bereinigen | unter 500 ms | 103 bis 235 ms, Median 129 ms, fünf Läufe |
-| 100 Fotos bereinigen und verkleinern | nur messen | 12,8 / 14,0 s |
+| 100 Fotos bereinigen, Debug-Build | unter 10 s | 3,1 / 4,5 / 5,4 s |
+| 100 Fotos bereinigen, Release-Code | unter 10 s | 3,9 / 4,8 / 5,4 s |
+| Ein Foto bereinigen (erster Durchgang) | unter 500 ms | 103 bis 235 ms, Median 129 ms, fünf Läufe |
+| 100 Fotos bereinigen und verkleinern (erster Durchgang) | nur messen | 12,8 / 14,0 s |
 
-- Beim einzelnen Foto war die Auswahl nach 274 bis 501 ms zu sehen.
-- Von den rund 10 Sekunden rechnet die App selbst 8,5 bis 9,7 Sekunden (Prozessorzeit). Es liegt also kaum am Speicher.
-- Diese Werte entstanden bei mittlerer Last durch andere Tests (Load 5 bis 10). Bei hoher Last (Load 15 bis 20, Arbeitsspeicher voll) waren es 17 und 43 Sekunden für 100 Fotos, 44 Sekunden mit Verkleinern und 0,5 bis 2,3 Sekunden für ein Foto.
-- Ein Debug-Build rechnet langsamer als der veröffentlichte. Der Release-Build wurde nicht gemessen.
+- Im ersten Durchgang brauchten 100 Fotos noch 9,7 bis 11,4 Sekunden. Seitdem kopiert die App die Bilddaten in Blöcken, die Prozessorzeit fiel von rund 9 auf rund 2 Sekunden.
+- Auf dem Emulator liefen gleichzeitig andere Tests, beim Debug-Build mit Load 4 bis 5, beim Release-Code mit 13 bis 15. Die beiden Zeilen lassen sich deshalb nicht direkt vergleichen.
+- Alle 100 Kopien beider Builds enthalten keine Angaben mehr und haben dieselben Bildpunkte wie die Originale.
 
 ## Offen
 
 - Ob Android den Ort entfernt, wenn ein unbereinigtes Bild an eine App ohne `ACCESS_MEDIA_LOCATION` geht. Von den clear-Apps auf dem Emulator bietet sich nur die Mail-App für Bilder an, und die wurde nicht benutzt.
-- Die Starttaste selbst. Statt ihrer kam eine andere App nach vorn; der Emulator war mit anderen Tests belegt.
+- Die Starttaste selbst. Statt ihrer kam im ersten Durchgang eine andere App nach vorn; auf dem virtuellen Bildschirm hätte die Taste andere Tests stören können.
+- Android 11. Für einen weiteren Emulator fehlte der Arbeitsspeicher.
 - Der Inhalt der Kopie des Videos mit 1,3 GB wurde nicht verglichen, nur die kurzen Videos.
 - Echte Aufnahmen von Kameras und iPhones, ein echtes DNG, AVIF und HEIC mit Kacheln. Alle Testdateien sind erzeugt.
-- Helles Design, TalkBack, 500 Elemente auf einmal und ein echtes Gerät.
+- TalkBack mit Sprachausgabe, der Fortschritt im hellen Design und im Baum der Bedienungshilfen, ein echtes Gerät.
