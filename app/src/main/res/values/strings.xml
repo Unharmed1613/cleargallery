@@ -3,7 +3,7 @@
     <string name="app_name" translatable="false">cleargallery</string>
 
     <string name="access_title">Access to your photos</string>
-    <string name="access_text">cleargallery needs access to your photos and videos to show them. They stay on this device: the app has no internet access.</string>
+    <string name="access_text">cleargallery needs access to your photos and videos to show them. They stay on this device unless you back them up to a cloud service yourself.</string>
     <string name="access_allow">Allow access</string>
 
     <string name="tab_timeline">Timeline</string>
@@ -13,7 +13,7 @@
     <string name="back">Back</string>
     <string name="close">Close</string>
     <string name="about">About the app</string>
-    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. All rights reserved.\n\nThe source code is public to read and review. Any other use of the code requires written permission.\n\ncleargallery contains open source libraries, listed under Licenses.\n\nNo ads, no account, no internet access.</string>
+    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. All rights reserved.\n\nThe source code is public to read and review. Any other use of the code requires written permission.\n\ncleargallery contains open source libraries, listed under Licenses.\n\nNo ads, no account. The app uses the internet only for backups to a cloud service you connect.</string>
     <string name="source_code">Source code on GitHub</string>
     <string name="licenses">Licenses</string>
     <string name="no_browser">No app can open this link.</string>
@@ -154,4 +154,69 @@
     <string name="show_in_timeline">Show in timeline</string>
     <string name="folder_hidden">Hidden</string>
     <string name="per_row">Items per row</string>
+    <string name="backup">Backup</string>
+    <string name="backup_intro">A backup holds your favorites, the hidden folders and the size of the tiles. You choose each time whether your photos and videos go with them. Backups are not encrypted.</string>
+    <string name="backup_file">Backup file</string>
+    <string name="backup_file_text">One file that you store wherever you like.</string>
+    <string name="backup_save">Save backup</string>
+    <string name="backup_load">Restore from file</string>
+    <string name="backup_cloud">Cloud services</string>
+    <string name="backup_cloud_text">cleargallery sends your data straight to the service you connect, into a folder named cleargallery. Nothing goes anywhere else.</string>
+    <string name="cloud_connect">Connect</string>
+    <string name="cloud_disconnect">Disconnect</string>
+    <string name="cloud_back_up">Back up now</string>
+    <string name="cloud_not_connected">Not connected</string>
+    <string name="cloud_last">Last backup: %1$s</string>
+    <string name="cloud_connect_failed">%1$s could not be connected.</string>
+    <string name="cloud_disconnected">%1$s is disconnected. The backups there stay.</string>
+    <string name="google_backup">Google backup of your phone</string>
+    <string name="google_backup_text">Android stores the favorites, the hidden folders and the size of the tiles in your Google account, if you have turned on the backup in the settings of your phone. They come back when you install the app again or set up a new phone. Photos are never part of it.</string>
+    <string name="backup_choice_save">What should be backed up?</string>
+    <string name="backup_choice_load">What should be restored?</string>
+    <string name="backup_data_only">Only app data</string>
+    <string name="backup_with_photos">App data, photos and videos</string>
+    <string name="backup_size">%1$s, %2$s</string>
+    <string name="backup_cloud_size">Only what is not there yet is uploaded.</string>
+    <string name="backup_partial">cleargallery can only see the photos you have shared with it. Only those are backed up.</string>
+    <string name="restore_photos_note">Only photos and videos that are missing on this phone, if the backup holds any. Nothing is replaced or deleted.</string>
+    <string name="restore_needs_access">For this, cleargallery needs access to all photos and videos.</string>
+    <string name="backup_metered">You are not on Wi-Fi. This may use up your mobile data.</string>
+    <string name="backup_go">Continue</string>
+    <string name="backup_choose">Choose a backup</string>
+    <string name="backup_none">There is no backup yet.</string>
+    <string name="backup_running">Backing up</string>
+    <string name="restore_running">Restoring</string>
+    <string name="backup_stop">Stop</string>
+    <string name="backup_goes_on">You can leave the app. The backup goes on.</string>
+    <string name="backup_done">Backup finished</string>
+    <string name="restore_done">Restored</string>
+    <plurals name="backup_media_done">
+        <item quantity="one">%d photo or video backed up</item>
+        <item quantity="other">%d photos and videos backed up</item>
+    </plurals>
+    <plurals name="restore_media_done">
+        <item quantity="one">%d photo or video restored</item>
+        <item quantity="other">%d photos and videos restored</item>
+    </plurals>
+    <plurals name="backup_media_present">
+        <item quantity="one">%d was there already</item>
+        <item quantity="other">%d were there already</item>
+    </plurals>
+    <plurals name="backup_media_failed">
+        <item quantity="one">%d failed</item>
+        <item quantity="other">%d failed</item>
+    </plurals>
+    <string name="backup_without_place">The photos were backed up without their location, because cleargallery may not read it.</string>
+    <string name="backup_failed">Backup not finished</string>
+    <string name="restore_failed">Not everything restored</string>
+    <string name="problem_stopped">It was stopped. If you start it again, it leaves out what is already there.</string>
+    <string name="problem_offline">The service cannot be reached. If you start it again, it goes on where it was.</string>
+    <string name="problem_disconnected">The connection to the service has ended. Disconnect it and connect it again.</string>
+    <string name="problem_cloud_full">There is no space left at the service.</string>
+    <string name="problem_refused">The service has refused the request.</string>
+    <string name="problem_phone_full">There is not enough space left on the phone.</string>
+    <string name="problem_not_a_backup">This file is not a backup of cleargallery.</string>
+    <string name="problem_newer">This backup comes from a newer version. Update cleargallery first.</string>
+    <string name="problem_file">The file cannot be read or written.</string>
+    <string name="backup_channel">Backups</string>
 </resources>

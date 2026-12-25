@@ -14,6 +14,9 @@ coroutines = "1.10.2"
 media3 = "1.11.2"
 telephoto = "0.19.0"
 exifinterface = "1.4.2"
+playServicesAuth = "22.0.0"
+json = "20250517"
+testRunner = "1.7.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -33,6 +36,9 @@ media3-ui-compose-material3 = { group = "androidx.media3", name = "media3-ui-com
 telephoto-sub-sampling-image = { group = "me.saket.telephoto", name = "sub-sampling-image", version.ref = "telephoto" }
 androidx-exifinterface = { group = "androidx.exifinterface", name = "exifinterface", version.ref = "exifinterface" }
 coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "testRunner" }
+json = { group = "org.json", name = "json", version.ref = "json" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

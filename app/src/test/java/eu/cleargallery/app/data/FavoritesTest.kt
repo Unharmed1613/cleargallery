@@ -325,4 +325,18 @@ class FavoritesTest {
 
         assertEquals(listOf(saved(renamed), saved(b)), dao.favorites)
     }
+
+    @Test fun aBackupAddsFavoritesByTheirFiles() = runBlocking {
+        favorites.set(listOf(a), on = true)
+        val elsewhere = saved(b).copy(id = UNRESOLVED, name = "not here yet.jpg")
+
+        // The number in a backup would be one of another phone.
+        favorites.restore(listOf(saved(a, 7), saved(b, 8), saved(b, 9), elsewhere))
+
+        assertEquals(setOf(1L, 2L), ids())
+        assertEquals(listOf(saved(a), saved(b, UNRESOLVED), elsewhere), dao.favorites)
+
+        favorites.match(whole(a, b))
+        assertEquals(listOf(saved(a), saved(b), elsewhere), favorites.stored())
+    }
 }

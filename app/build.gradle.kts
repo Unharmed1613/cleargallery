@@ -23,6 +23,15 @@ android {
         targetSdk = 36
         versionCode = 2
         versionName = "1.1"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // Who the app is to the cloud services, see docs/cloud-services.md. A service without its values is not offered.
+        val cloud = Properties().apply { rootProject.file("cloud.properties").inputStream().use { load(it) } }
+        fun value(name: String) = (findProperty("cloud.$name") as String?) ?: cloud.getProperty(name).orEmpty()
+        buildConfigField("String", "DROPBOX_KEY", "\"${value("dropboxKey")}\"")
+        buildConfigField("String", "KOOFR_ID", "\"${value("koofrId")}\"")
+        buildConfigField("String", "KOOFR_SECRET", "\"${value("koofrSecret")}\"")
+        buildConfigField("boolean", "GOOGLE_DRIVE", value("googleDrive").ifEmpty { "false" })
     }
 
     signingConfigs {
@@ -53,7 +62,8 @@ android {
         debug {
             signingConfig = signingConfigs.getByName("debug")
             // Own package id, so the debug build installs next to a store version.
-            applicationIdSuffix = ".debug"
+            // The device tests need another one yet: -PdebugSuffix=.devicetest
+            applicationIdSuffix = findProperty("debugSuffix") as String? ?: ".debug"
         }
         release {
             signingConfig = signingConfigs.findByName("release")
@@ -68,7 +78,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     androidResources { generateLocaleConfig = true }
 }
@@ -96,8 +109,15 @@ dependencies {
     implementation(libs.telephoto.sub.sampling.image)
     implementation(libs.androidx.exifinterface)
 
+    implementation(libs.play.services.auth)
+
     testImplementation(libs.junit)
+    // Android's own classes for JSON are empty shells in a test on the computer.
+    testImplementation(libs.json)
     testImplementation(libs.coroutines.test)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }
 
 // APK for the website (apk/cleargallery-release.apk, ignored by Git).

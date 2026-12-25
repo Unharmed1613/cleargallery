@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -162,44 +163,29 @@ class CopyWriter(private val context: Context) {
     }
 }
 
-/**
- * One copy of [item] in MediaStore. With [original] it is read as it is, otherwise Android leaves out
- * the place. [checkActive] throws once the copying is cancelled.
- */
+/** The file of [item]. With [original] it is read as it is, otherwise Android leaves out the place. */
+internal fun ContentResolver.openMedia(item: MediaItem, original: Boolean): AssetFileDescriptor {
+    val source = if (original) MediaStore.setRequireOriginal(item.uri()) else item.uri()
+    val options = Bundle().apply {
+        // Android could otherwise convert a video for apps that do not name the formats they play.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            putBoolean(MediaStore.EXTRA_ACCEPT_ORIGINAL_MEDIA_FORMAT, true)
+        }
+    }
+    return openTypedAssetFileDescriptor(source, "*/*", options) ?: throw IOException("No file to read")
+}
+
+/** One copy of [item] in MediaStore, see [openMedia]. [checkActive] throws once the copying is cancelled. */
 private class MediaStoreCopy(
     private val resolver: ContentResolver,
     private val item: MediaItem,
-    private val to: FolderKey,
+    to: FolderKey,
     private val original: Boolean,
     private val buffer: ByteArray,
     private val checkActive: () -> Unit,
-) : CopyTarget<Uri> {
-    /** If the name is taken there, Android adds a number to it. */
-    override fun create(): Uri {
-        val collection = when (item.kind) {
-            Kind.PHOTO -> MediaStore.Images.Media.getContentUri(to.volume)
-            Kind.VIDEO -> MediaStore.Video.Media.getContentUri(to.volume)
-        }
-        val values = ContentValues().apply {
-            put(MediaColumns.DISPLAY_NAME, item.name)
-            // Without a type Android goes by the name.
-            if (item.mimeType.isNotEmpty()) put(MediaColumns.MIME_TYPE, item.mimeType)
-            put(MediaColumns.RELATIVE_PATH, to.relativePath)
-            put(MediaColumns.IS_PENDING, 1)
-        }
-        return resolver.insert(collection, values) ?: throw IOException("No new entry")
-    }
-
+) : NewMedia(resolver, item.kind, item.name, item.mimeType, to) {
     override fun write(uri: Uri) {
-        val source = if (original) MediaStore.setRequireOriginal(item.uri()) else item.uri()
-        val options = Bundle().apply {
-            // Android could otherwise convert a video for apps that do not name the formats they play.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                putBoolean(MediaStore.EXTRA_ACCEPT_ORIGINAL_MEDIA_FORMAT, true)
-            }
-        }
-        val file = resolver.openTypedAssetFileDescriptor(source, "*/*", options) ?: throw IOException("No file to read")
-        file.use {
+        resolver.openMedia(item, original).use {
             it.createInputStream().use { input ->
                 val output = resolver.openOutputStream(uri, "w") ?: throw IOException("No file to write")
                 output.use {
@@ -213,6 +199,31 @@ private class MediaStoreCopy(
             }
         }
     }
+}
+
+/** A new photo or video in the folder [to]. */
+internal abstract class NewMedia(
+    private val resolver: ContentResolver,
+    private val kind: Kind,
+    private val name: String,
+    private val mimeType: String,
+    private val to: FolderKey,
+) : CopyTarget<Uri> {
+    /** If the name is taken there, Android adds a number to it. */
+    override fun create(): Uri {
+        val collection = when (kind) {
+            Kind.PHOTO -> MediaStore.Images.Media.getContentUri(to.volume)
+            Kind.VIDEO -> MediaStore.Video.Media.getContentUri(to.volume)
+        }
+        val values = ContentValues().apply {
+            put(MediaColumns.DISPLAY_NAME, name)
+            // Without a type Android goes by the name.
+            if (mimeType.isNotEmpty()) put(MediaColumns.MIME_TYPE, mimeType)
+            put(MediaColumns.RELATIVE_PATH, to.relativePath)
+            put(MediaColumns.IS_PENDING, 1)
+        }
+        return resolver.insert(collection, values) ?: throw IOException("No new entry")
+    }
 
     @Suppress("DEPRECATION") // The path is the only way to the date of the file.
     override fun setModified(uri: Uri, seconds: Long): Boolean {
@@ -221,7 +232,7 @@ private class MediaStoreCopy(
             if (it.moveToFirst()) it.getString(0) else null
         }
         val dated = path != null && File(path).setLastModified(seconds * 1000)
-        if (!dated) Log.w(TAG, "The copy of item ${item.id} has a new date")
+        if (!dated) Log.w(TAG, "A new item has a new date")
         return dated
     }
 
@@ -233,6 +244,6 @@ private class MediaStoreCopy(
     /** Only while it is pending: whatever went wrong, a finished file is never deleted. */
     override fun discard(uri: Uri) {
         val deleted = resolver.delete(uri, "${MediaColumns.IS_PENDING} = 1", null)
-        if (deleted != 1) Log.w(TAG, "No unfinished copy of item ${item.id} to delete")
+        if (deleted != 1) Log.w(TAG, "No unfinished item to delete")
     }
 }

@@ -278,4 +278,15 @@ class SettingsTest {
         assertEquals(null, size.value.value)
         assertEquals(2, size.value.first { it != null })
     }
+
+    @Test fun aBackupHidesFoldersInAdditionToThoseHidden() = runTest {
+        val settings = settings(FakeStore())
+        assertEquals(emptySet<FolderKey>() to null, settings.stored())
+        settings.setHidden(ON_CARD, true)
+        settings.setPerRow(3)
+
+        settings.hide(setOf(ODD, ON_CARD))
+
+        assertEquals(setOf(ODD, ON_CARD) to 3, settings.stored())
+    }
 }

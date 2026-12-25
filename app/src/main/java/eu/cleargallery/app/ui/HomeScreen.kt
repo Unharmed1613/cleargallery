@@ -84,6 +84,7 @@ import eu.cleargallery.app.GridModel
 import eu.cleargallery.app.R
 import eu.cleargallery.app.Source
 import eu.cleargallery.app.Tab
+import eu.cleargallery.app.backup.BackupActivity
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.core.PER_ROW
 import eu.cleargallery.app.core.folderName
@@ -342,6 +343,7 @@ private fun TopBar(
     onTrash: () -> Unit,
     onMediaAccess: () -> Unit,
 ) {
+    val context = LocalContext.current
     var menu by rememberSaveable { mutableStateOf(false) }
     var sizes by rememberSaveable { mutableStateOf(false) }
     var about by rememberSaveable { mutableStateOf(false) }
@@ -378,6 +380,13 @@ private fun TopBar(
                     onClick = {
                         menu = false
                         onTrash()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.backup)) },
+                    onClick = {
+                        menu = false
+                        context.startActivity(Intent(context, BackupActivity::class.java))
                     },
                 )
                 DropdownMenuItem(

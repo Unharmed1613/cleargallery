@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="access_title">Zugriff auf deine Fotos</string>
-    <string name="access_text">cleargallery braucht Zugriff auf deine Fotos und Videos, um sie zu zeigen. Sie bleiben auf diesem Gerät: Die App hat keinen Internetzugriff.</string>
+    <string name="access_text">cleargallery braucht Zugriff auf deine Fotos und Videos, um sie zu zeigen. Sie bleiben auf diesem Gerät, außer du sicherst sie selbst bei einem Cloud-Dienst.</string>
     <string name="access_allow">Zugriff erlauben</string>
 
     <string name="tab_timeline">Zeitachse</string>
@@ -11,7 +11,7 @@
     <string name="back">Zurück</string>
     <string name="close">Schließen</string>
     <string name="about">Über die App</string>
-    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. Alle Rechte vorbehalten.\n\nDer Quellcode ist öffentlich zum Lesen und Prüfen. Jede andere Nutzung des Codes braucht eine schriftliche Erlaubnis.\n\ncleargallery enthält quelloffene Bibliotheken, aufgeführt unter „Lizenzen“.\n\nKeine Werbung, kein Konto, kein Internetzugriff.</string>
+    <string name="about_text">Version %1$s\n\n© 2026 Timo Genzen. Alle Rechte vorbehalten.\n\nDer Quellcode ist öffentlich zum Lesen und Prüfen. Jede andere Nutzung des Codes braucht eine schriftliche Erlaubnis.\n\ncleargallery enthält quelloffene Bibliotheken, aufgeführt unter „Lizenzen“.\n\nKeine Werbung, kein Konto. Ins Internet geht die App nur für Sicherungen bei einem Cloud-Dienst, den du verbindest.</string>
     <string name="source_code">Quellcode auf GitHub</string>
     <string name="licenses">Lizenzen</string>
     <string name="no_browser">Keine App kann diesen Link öffnen.</string>
@@ -152,4 +152,69 @@
     <string name="show_in_timeline">In Zeitachse zeigen</string>
     <string name="folder_hidden">Ausgeblendet</string>
     <string name="per_row">Bilder pro Zeile</string>
+    <string name="backup">Sicherung</string>
+    <string name="backup_intro">Eine Sicherung enthält deine Favoriten, die ausgeblendeten Ordner und die Rastergröße. Ob auch deine Fotos und Videos mitkommen, wählst du jedes Mal. Sicherungen sind nicht verschlüsselt.</string>
+    <string name="backup_file">Sicherungsdatei</string>
+    <string name="backup_file_text">Eine Datei, die du ablegst, wo du möchtest.</string>
+    <string name="backup_save">Sicherung speichern</string>
+    <string name="backup_load">Aus Datei wiederherstellen</string>
+    <string name="backup_cloud">Cloud-Dienste</string>
+    <string name="backup_cloud_text">cleargallery schickt deine Daten direkt an den Dienst, den du verbindest, in einen Ordner namens cleargallery. Sonst geht nichts irgendwohin.</string>
+    <string name="cloud_connect">Verbinden</string>
+    <string name="cloud_disconnect">Trennen</string>
+    <string name="cloud_back_up">Jetzt sichern</string>
+    <string name="cloud_not_connected">Nicht verbunden</string>
+    <string name="cloud_last">Letzte Sicherung: %1$s</string>
+    <string name="cloud_connect_failed">%1$s ließ sich nicht verbinden.</string>
+    <string name="cloud_disconnected">%1$s ist getrennt. Die Sicherungen dort bleiben.</string>
+    <string name="google_backup">Google-Backup deines Handys</string>
+    <string name="google_backup_text">Android speichert Favoriten, ausgeblendete Ordner und Rastergröße in deinem Google-Konto, wenn du die Sicherung in den Einstellungen deines Handys eingeschaltet hast. Sie kommen zurück, wenn du die App neu installierst oder ein neues Handy einrichtest. Fotos sind nie dabei.</string>
+    <string name="backup_choice_save">Was soll gesichert werden?</string>
+    <string name="backup_choice_load">Was soll wiederhergestellt werden?</string>
+    <string name="backup_data_only">Nur App-Daten</string>
+    <string name="backup_with_photos">App-Daten, Fotos und Videos</string>
+    <string name="backup_size">%1$s, %2$s</string>
+    <string name="backup_cloud_size">Hochgeladen wird nur, was dort noch fehlt.</string>
+    <string name="backup_partial">cleargallery sieht nur die Fotos, die du freigegeben hast. Nur diese werden gesichert.</string>
+    <string name="restore_photos_note">Nur Fotos und Videos, die auf diesem Handy fehlen, falls die Sicherung welche enthält. Nichts wird ersetzt oder gelöscht.</string>
+    <string name="restore_needs_access">Dafür braucht cleargallery Zugriff auf alle Fotos und Videos.</string>
+    <string name="backup_metered">Du bist nicht im WLAN. Das kann dein Datenvolumen aufbrauchen.</string>
+    <string name="backup_go">Weiter</string>
+    <string name="backup_choose">Sicherung wählen</string>
+    <string name="backup_none">Es gibt noch keine Sicherung.</string>
+    <string name="backup_running">Sicherung läuft</string>
+    <string name="restore_running">Wiederherstellung läuft</string>
+    <string name="backup_stop">Anhalten</string>
+    <string name="backup_goes_on">Du kannst die App verlassen. Es läuft weiter.</string>
+    <string name="backup_done">Sicherung fertig</string>
+    <string name="restore_done">Wiederhergestellt</string>
+    <plurals name="backup_media_done">
+        <item quantity="one">%d Foto oder Video gesichert</item>
+        <item quantity="other">%d Fotos und Videos gesichert</item>
+    </plurals>
+    <plurals name="restore_media_done">
+        <item quantity="one">%d Foto oder Video wiederhergestellt</item>
+        <item quantity="other">%d Fotos und Videos wiederhergestellt</item>
+    </plurals>
+    <plurals name="backup_media_present">
+        <item quantity="one">%d war schon da</item>
+        <item quantity="other">%d waren schon da</item>
+    </plurals>
+    <plurals name="backup_media_failed">
+        <item quantity="one">%d fehlgeschlagen</item>
+        <item quantity="other">%d fehlgeschlagen</item>
+    </plurals>
+    <string name="backup_without_place">Die Fotos wurden ohne ihren Standort gesichert, weil cleargallery ihn nicht lesen darf.</string>
+    <string name="backup_failed">Sicherung nicht fertig</string>
+    <string name="restore_failed">Nicht alles wiederhergestellt</string>
+    <string name="problem_stopped">Angehalten. Startest du es noch einmal, wird ausgelassen, was schon da ist.</string>
+    <string name="problem_offline">Der Dienst ist nicht erreichbar. Startest du es noch einmal, geht es dort weiter, wo es war.</string>
+    <string name="problem_disconnected">Die Verbindung zum Dienst besteht nicht mehr. Trenne ihn und verbinde ihn neu.</string>
+    <string name="problem_cloud_full">Beim Dienst ist kein Speicherplatz mehr frei.</string>
+    <string name="problem_refused">Der Dienst hat die Anfrage abgelehnt.</string>
+    <string name="problem_phone_full">Auf dem Handy ist nicht genug Speicherplatz frei.</string>
+    <string name="problem_not_a_backup">Diese Datei ist keine Sicherung von cleargallery.</string>
+    <string name="problem_newer">Diese Sicherung stammt aus einer neueren Version. Aktualisiere zuerst cleargallery.</string>
+    <string name="problem_file">Die Datei lässt sich nicht lesen oder schreiben.</string>
+    <string name="backup_channel">Sicherungen</string>
 </resources>

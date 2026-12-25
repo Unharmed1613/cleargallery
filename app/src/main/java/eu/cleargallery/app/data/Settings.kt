@@ -101,6 +101,18 @@ class Settings(
         }
     }
 
+    /** What is stored, for a backup: the hidden folders and the size of the tiles, null if unset. Throws if unreadable. */
+    suspend fun stored(): Pair<Set<FolderKey>, Int?> = store.data.first().let { stored ->
+        stored[HIDDEN].orEmpty().mapTo(HashSet()) {
+            FolderKey(it.substringBefore(':'), it.substringAfter(':'))
+        } to stored[SIZE]
+    }
+
+    /** Hides [folders] as well. False if it could not be stored. */
+    suspend fun hide(folders: Set<FolderKey>): Boolean = edit {
+        it[HIDDEN] = it[HIDDEN].orEmpty() + folders.map { folder -> "${folder.volume}:${folder.relativePath}" }
+    }
+
     /** False if it could not be stored. */
     suspend fun setPerRow(perRow: Int): Boolean = edit { it[SIZE] = perRow.coerceIn(PER_ROW) }
 

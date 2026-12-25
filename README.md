@@ -1,6 +1,6 @@
 # cleargallery
 
-A plain photo and video gallery for Android. No cloud, no account, no ads, no tracking.
+A plain photo and video gallery for Android. No account, no ads, no tracking, and no cloud unless you connect your own for backups.
 
 **Status:** version 1.1 is built, not yet released.
 
@@ -14,7 +14,7 @@ What it does:
 - Opening photos and videos from other apps, such as a file manager
 - Favorites, and selecting many items with one swipe
 - Sharing, photo details, and deleting to Android's own trash with undo
-- No internet permission
+- Backups as a file, or to your own Koofr, Google Drive or Dropbox, with or without the photos. The internet is used for nothing else
 - English and German
 
 It is built for large collections: with 50,000 pictures on an emulator, the timeline is on screen about 0.3 seconds after a cold start. How this was measured is in [docs/tempo.md](docs/tempo.md) (in German).

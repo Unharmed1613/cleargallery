@@ -185,6 +185,16 @@ class Favorites internal constructor(private val dao: FavoritesDao, private val 
         }
     }
 
+    /** All favorites, also those whose files are missing at the moment. */
+    suspend fun stored(): List<Favorite> = writing.withLock { dao.rows().map { it.favorite } }
+
+    /** Adds the favorites of a backup. Those marked already stay as they are. Their files bring them back, see [UNRESOLVED]. */
+    suspend fun restore(favorites: List<Favorite>): Unit = writing.withLock {
+        val present = dao.rows().mapTo(HashSet()) { it.favorite.copy(id = UNRESOLVED) }
+        val new = favorites.map { it.copy(id = UNRESOLVED) }.distinct().filter { it !in present }
+        if (new.isNotEmpty()) dao.add(new.map { FavoriteRow(it) }, null)
+    }
+
     /**
      * Brings the stored favorites up to date after every read of the whole library. Never after the
      * first items or with access to only some photos: most favorites would look missing.

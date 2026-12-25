@@ -2,6 +2,7 @@ package eu.cleargallery.app
 
 import android.app.Application
 import androidx.media3.common.util.UnstableApi
+import eu.cleargallery.app.backup.BackupRunner
 import eu.cleargallery.app.core.FolderKey
 import eu.cleargallery.app.data.ChosenPerRow
 import eu.cleargallery.app.data.Favorites
@@ -45,6 +46,8 @@ class ClearGalleryApp : Application() {
         hidden
         perRow
     }
+
+    val backups by lazy { BackupRunner(this) }
 
     val media by lazy {
         // With partial access the user can change the selection while the access stays partial.

@@ -53,8 +53,19 @@ The one encrypted place in cleargallery that opens only with the phone's screen 
 _Avoid_: Vault, safe, hidden folder
 
 **Backup** (Sicherung):
-A password-protected file with the contents of the **Locked folder**, stored wherever the user chooses.
+A copy of the **App data**, and on request of the photos and videos, in a file or at a **Cloud service**. Not encrypted. The one of the **Locked folder** will be a file of its own with a password.
 _Avoid_: Export, sync
+
+**App data** (App-Daten):
+What cleargallery itself stores: the **Favorites**, the hidden **Folders** and the size of the tiles.
+_Avoid_: Settings
+
+**Cloud service** (Cloud-Dienst):
+Koofr, Google Drive or Dropbox, in an account of the user.
+_Avoid_: Server, provider
+
+**Google backup** (Google-Backup):
+Android's own backup of the **App data** in the user's Google account. It never holds photos and has nothing to do with Google Drive as a **Cloud service**.
 
 **Redact** (Schwärzen):
 To cover part of a photo with an opaque bar that cannot be removed from the saved picture.
