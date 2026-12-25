@@ -36,6 +36,12 @@ _Avoid_: Star, like
 Date, camera, size and place of an **Item**.
 _Avoid_: Metadata, info
 
+## Sharing
+
+**Clean copy** (Bereinigte Kopie):
+A copy of an **Item** without the place, date and camera data in the file, made for sharing. The **Item** itself is not changed.
+_Avoid_: Anonymized file, export
+
 ## Deleting
 
 **Trash** (Gelöscht):

@@ -36,6 +36,8 @@ Alle 14 Dateien zusammen ausgewählt und geteilt, bis Android fragt, an welche A
 | MOV | keine | gleich, 100 Bilder, kein Fehler |
 | WebM und TIFF (als DNG benannt) | Rückfrage „2 Elemente lassen sich nicht bereinigen“ | „Nur die anderen teilen“ gibt 12 Dateien weiter, „Unverändert teilen“ alle 14 (Letzteres erster Durchgang) |
 
+Nach dieser Prüfung geändert: Manche Kameras tragen ihre eigene Kennung in die Dateiart ein (`ftyp`, zum Beispiel `CAEP` oder `niko`). Die Kopie nennt dort jetzt nur noch neutrale Kennungen. Geprüft ist das mit gebauten Dateien auf dem PC, nicht auf dem Emulator.
+
 ## Größe „Verkleinert“
 
 | Was | Bereinigt | Bereinigen ausgeschaltet |
