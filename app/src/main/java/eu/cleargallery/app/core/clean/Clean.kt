@@ -144,6 +144,25 @@ internal class Source(private val stream: InputStream, private val checkActive: 
         }
     }
 
+    /** Passes everything before the next [end] on to [target] and reads past that. */
+    fun copyUntil(end: Byte, target: OutputStream) {
+        while (true) {
+            if (!fill()) cutOff()
+            // Image data is long, so nothing but the comparison is done for each byte.
+            val bytes = buffer
+            val from = position
+            val to = limit
+            var at = from
+            while (at < to && bytes[at] != end) at++
+            target.write(bytes, from, at - from)
+            position = at
+            if (at < to) {
+                position++
+                return
+            }
+        }
+    }
+
     private fun cutOff(): Nothing = throw NotCleanable("cut off")
 }
 

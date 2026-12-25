@@ -231,6 +231,33 @@ class ShareWriterTest {
         assertEquals(listOf("shrink") to File("small"), steps(photo, small.copy(clean = false)))
     }
 
+    /** The outcome for a photo that is to be smaller, with steps that may throw. */
+    private suspend fun outcome(clean: Boolean, shrink: () -> File?, cleanOriginal: () -> File = { File("clean") }) =
+        prepareInOrder(
+            listOf(photo), { null }, { 0 }, { true }, {},
+            isNoSpace = { false },
+            onFailure = {},
+        ) { _, item ->
+            val copy = copyFor(item, small.copy(clean = clean), shrink, cleanOriginal) { error("Nothing is small") }
+            Shared(item, copy?.name ?: "as it is")
+        }
+
+    @Test fun aPictureThatCannotBeDecodedKeepsItsSize() = runTest {
+        val undecodable = { throw NotDecodable() }
+        assertEquals(Prepared(listOf(Shared(photo, "clean")), emptyList(), 0), outcome(clean = true, undecodable))
+        assertEquals(Prepared(listOf(Shared(photo, "as it is")), emptyList(), 0), outcome(clean = false, undecodable))
+        // Asked about, not sent.
+        val broken = outcome(clean = true, undecodable) { throw NotCleanable("unknown format") }
+        assertEquals(Prepared(emptyList(), listOf(photo), 0), broken)
+    }
+
+    @Test fun whatCannotBeReadOrTakesTooMuchMemoryFails() = runTest {
+        for (clean in listOf(true, false)) {
+            assertEquals(Prepared(emptyList(), emptyList(), 1), outcome(clean, { throw IOException() }))
+            assertEquals(Prepared(emptyList(), emptyList(), 1), outcome(clean, { throw OutOfMemoryError() }))
+        }
+    }
+
     @Test fun whatIsNotShrunkIsCleanedOrGoesAsItIs() = runTest {
         assertEquals(listOf("shrink", "clean") to File("clean"), steps(photo, small, small = null))
         assertEquals(listOf("shrink") to null, steps(photo, small.copy(clean = false), small = null))

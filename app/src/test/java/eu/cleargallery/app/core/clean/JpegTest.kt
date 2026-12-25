@@ -1,5 +1,8 @@
 package eu.cleargallery.app.core.clean
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import kotlin.random.Random
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -184,5 +187,84 @@ class JpegTest {
         assertFalse(SECRET in clean(file))
         assertEquals(file.size, clean(file).size)
         assertTrue(file.size > 65536)
+    }
+
+    /** What has to come out of the image data [scan], worked out byte by byte. Null if it does not end. */
+    private fun expected(scan: ByteArray): ByteArray? {
+        val out = ByteArrayOutputStream()
+        var at = 0
+        while (at < scan.size) {
+            val byte = scan[at++].toInt() and 0xFF
+            out.write(byte)
+            if (byte != 0xFF) continue
+            // Of several FF one stays.
+            while (at < scan.size && scan[at] == 0xFF.toByte()) at++
+            if (at == scan.size) return null
+            val code = scan[at++].toInt() and 0xFF
+            out.write(code)
+            if (code == 0xD9) return out.toByteArray()
+        }
+        return null
+    }
+
+    private val beforeScan = join(SOI, DQT, SOF, DHT, SOS)
+
+    /** Compares the cleaner with [expected]. Each read gives at most [step] bytes, so blocks end anywhere. */
+    private fun check(scan: ByteArray, step: () -> Int, what: String) {
+        val source = object : ByteArrayInputStream(join(beforeScan, scan)) {
+            override fun read(b: ByteArray, off: Int, len: Int) = super.read(b, off, minOf(len, step()))
+        }
+        val target = ByteArrayOutputStream()
+        val expected = expected(scan)
+        if (expected == null) {
+            assertThrows(what, NotCleanable::class.java) { cleanJpeg(source, target) {} }
+        } else {
+            cleanJpeg(source, target) {}
+            assertArrayEquals(what, join(beforeScan, expected), target.toByteArray())
+        }
+    }
+
+    @Test fun markersAcrossABlockBorderAreSeen() {
+        val block = 64 * 1024
+        val patterns = listOf(
+            bytes(0xFF, 0), bytes(0xFF, 0xD0), bytes(0xFF, 0xD7), bytes(0xFF, 0xFF, 0xD3),
+            bytes(0xFF, 0xFF, 0xFF, 0), bytes(0xFF, 0, 0xFF, 0), EOI, bytes(0xFF, 0xFF, 0xD9),
+        )
+        for (pattern in patterns) {
+            for (at in block - pattern.size - 1..block + 1) {
+                val before = ByteArray(at - beforeScan.size) { (it % 255).toByte() }
+                val what = "${pattern.toList()} at $at"
+                check(join(before, pattern, bytes(1, 2), EOI, ascii(SECRET)), { block }, what)
+                // The file ends right behind it.
+                check(join(before, pattern), { block }, "$what, cut off")
+                check(join(before, pattern.copyOf(pattern.size - 1)), { block }, "$what, cut off inside")
+            }
+        }
+    }
+
+    @Test fun anotherSegmentRightBehindABlockBorderIsLookedAt() {
+        for (at in 64 * 1024 - 3..64 * 1024 + 1) {
+            val scan = ByteArray(at - beforeScan.size) { 1 }
+            val file = join(beforeScan, scan, segment(0xFE, ascii(SECRET)), DHT, SOS, SCAN, EOI)
+            assertArrayEquals("$at", join(beforeScan, scan, DHT, SOS, SCAN, EOI), clean(file))
+        }
+    }
+
+    @Test fun anyImageDataComesOutAsReadByteByByte() {
+        val random = Random(1)
+        val codes = intArrayOf(0, 0, 0xD0, 0xD3, 0xD7)
+        repeat(3_000) { round ->
+            val scan = ByteArrayOutputStream()
+            repeat(random.nextInt(40)) {
+                if (random.nextInt(3) > 0) {
+                    scan.write(random.nextInt(255))
+                } else {
+                    repeat(1 + random.nextInt(3)) { scan.write(0xFF) }
+                    scan.write(codes[random.nextInt(codes.size)])
+                }
+            }
+            if (random.nextInt(4) > 0) scan.write(EOI)
+            check(scan.toByteArray(), { 1 + random.nextInt(5) }, "round $round")
+        }
     }
 }

@@ -58,9 +58,12 @@ private val PLACE = listOf(
 /** Stops the decoding after the header. */
 private class KeepsItsSize : RuntimeException()
 
+/** Android cannot decode this picture, though the file can be read. */
+internal class NotDecodable : IOException()
+
 /**
  * Writes a small copy of [item] to [directory]. Null if it is to keep its size (small already, or
- * animated). The copy says nothing about the photo, unless [keepMetadata] takes over when, where and
+ * animated). Throws [NotDecodable] if Android does not know the format or the picture is broken. The copy says nothing about the photo, unless [keepMetadata] takes over when, where and
  * with what it was taken. Blocks, so not for the main thread.
  */
 internal suspend fun shrink(context: Context, item: MediaItem, directory: File, keepMetadata: Boolean): File? {
@@ -76,6 +79,11 @@ internal suspend fun shrink(context: Context, item: MediaItem, directory: File, 
         }
     } catch (_: KeepsItsSize) {
         return null
+    } catch (e: ImageDecoder.DecodeException) {
+        // Reading failed, not decoding.
+        if (e.error == ImageDecoder.DecodeException.SOURCE_EXCEPTION) throw e
+        requireReadable(context, item)
+        throw NotDecodable()
     }
     // Compressed into memory first: a full storage would only make compress() return false.
     val bytes = ByteArrayOutputStream()
@@ -94,6 +102,12 @@ internal suspend fun shrink(context: Context, item: MediaItem, directory: File, 
     if (keepMetadata) copyMetadata(context, item, copy)
     currentCoroutineContext().ensureActive()
     return copy
+}
+
+/** Throws if nothing can be read of [item]: the decoder can take that for a broken picture. */
+private fun requireReadable(context: Context, item: MediaItem) {
+    val stream = context.contentResolver.openInputStream(item.uri()) ?: throw IOException("No file to read")
+    if (stream.use { it.read() } < 0) throw IOException("An empty file")
 }
 
 /** Without the right to read the place Android hands out an emptied one, which is left out then. */

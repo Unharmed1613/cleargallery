@@ -20,7 +20,7 @@ fun smallSize(width: Int, height: Int): Pair<Int, Int>? {
 
 /**
  * What a shrunk photo takes at most. Counted as well for one that turns out to keep its size, which is
- * small already, or animated.
+ * small already, animated, or nothing Android can decode.
  */
 private const val SMALL_BYTES = 4L * 1024 * 1024
 

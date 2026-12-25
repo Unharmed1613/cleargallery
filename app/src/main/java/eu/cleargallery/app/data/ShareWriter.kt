@@ -149,7 +149,8 @@ internal suspend fun <T> orNothingLeft(directory: File, work: suspend () -> T): 
 
 /**
  * The copy that goes out for [item], null if the item goes out as it is. [shrink] gives null if a
- * photo is to keep its size. With cleaning on, every copy is a cleaned one.
+ * photo is to keep its size, and one that is [NotDecodable] keeps it as well. With cleaning on, every
+ * copy is a cleaned one.
  */
 internal suspend fun copyFor(
     item: MediaItem,
@@ -159,7 +160,12 @@ internal suspend fun copyFor(
     cleanSmall: (File) -> File,
 ): File? {
     if (options.size == ShareSize.SMALL && item.kind == Kind.PHOTO) {
-        shrink()?.let { return if (options.clean) cleanSmall(it) else it }
+        val small = try {
+            shrink()
+        } catch (_: NotDecodable) {
+            null
+        }
+        if (small != null) return if (options.clean) cleanSmall(small) else small
     }
     return if (options.clean) cleanOriginal() else null
 }

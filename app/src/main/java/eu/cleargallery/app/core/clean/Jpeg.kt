@@ -123,11 +123,8 @@ private fun nextMarker(input: Source): Int {
  */
 private fun copyScan(input: Source, target: OutputStream): Int {
     while (true) {
+        input.copyUntil(0xFF.toByte(), target)
         var byte = input.byte()
-        if (byte != 0xFF) {
-            target.write(byte)
-            continue
-        }
         // Further FF before a marker only fill up.
         while (byte == 0xFF) byte = input.byte()
         // A stuffed FF or a restart marker is part of the data.
