@@ -201,10 +201,11 @@ class ShareHolderTest {
     @Test fun withThemWhatFailedStaysOut() = test {
         val screen = Screen(this).apply { notClean = setOf(3); failing = setOf(2) }
         screen.share(three)
-        assertEquals(listOf<Message>(ShareMessage(failed = 1)), screen.said)
         screen.holder.answer(true)
-        assertEquals(listOf(copy(three[0]), asIs(three[2])), screen.holder.ready.value)
-        assertEquals(1, screen.said.size)
+        assertEquals(listOf(copy(three[0]), asIs(three[2])), screen.holder.take())
+        assertTrue(screen.said.isEmpty())
+        screen.holder.inFront()
+        assertEquals(listOf<Message>(ShareMessage(failed = 1)), screen.said)
     }
 
     @Test fun aDismissedQuestionSendsNothing() = test {
@@ -245,11 +246,50 @@ class ShareHolderTest {
         assertTrue(screen.said.isEmpty())
     }
 
-    @Test fun whatFailsIsSaidAndTheRestGoesOut() = test {
+    @Test fun whatFailsIsSaidOnceTheAppIsBackInFront() = test {
         val screen = Screen(this).apply { failing = setOf(2) }
         screen.share(two)
-        assertEquals(listOf(copy(two[0])), screen.holder.ready.value)
+        // Coming to the front before it went out does not count.
+        screen.holder.inFront()
+        assertEquals(listOf(copy(two[0])), screen.holder.take())
+        assertTrue(screen.said.isEmpty())
+        screen.holder.inFront()
+        screen.holder.inFront()
         assertEquals(listOf<Message>(ShareMessage(failed = 1)), screen.said)
+    }
+
+    @Test fun whatFailedIsSaidAtOnceIfNothingGoesOutAfterTheQuestion() = test {
+        val ways = listOf<ShareHolder.() -> Unit>({ dismissQuestion() }, { answer(false) })
+        for (way in ways) {
+            val screen = Screen(this).apply { notClean = setOf(1); failing = setOf(2) }
+            screen.share(two)
+            assertTrue(screen.said.isEmpty())
+            screen.holder.way()
+            assertNull(screen.holder.ready.value)
+            screen.holder.inFront()
+            assertEquals(listOf<Message>(ShareMessage(failed = 1)), screen.said)
+        }
+    }
+
+    @Test fun whatCouldNotBeHandedOverIsSaidTogetherWithWhatFailed() = test {
+        val screen = Screen(this).apply { failing = setOf(2) }
+        screen.share(three)
+        screen.holder.notHandedOver(screen.holder.take()!!)
+        screen.holder.inFront()
+        assertEquals(listOf<Message>(ShareMessage(failed = 3)), screen.said)
+    }
+
+    @Test fun whatFailedBeforeIsNotSaidOfTheNextOne() = test {
+        val screen = Screen(this).apply { uncopied = setOf(1); failing = setOf(2) }
+        screen.share(two)
+        screen.version = "b"
+        assertNull(screen.holder.take())
+        screen.version = "a"
+        screen.failing = emptySet()
+        screen.share(two)
+        screen.holder.take()
+        screen.holder.inFront()
+        assertEquals(listOf<Message>(ShareMessage(failed = 0, stale = true)), screen.said)
     }
 
     @Test fun ifAllFailOnlyTheMessageIsLeft() = test {

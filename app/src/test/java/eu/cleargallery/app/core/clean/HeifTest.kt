@@ -113,6 +113,16 @@ class HeifTest {
         check(heif(version = 0, items = inFile), inFile)
     }
 
+    @Test fun theBrandOfAMakerBecomesANeutralOne() {
+        // As long as the one of heif().
+        val rest = heif().let { it.copyOfRange(ftyp("heic").size, it.size) }
+        val result = clean(join(ftyp("heic", 5, "CAEP"), rest))
+        assertArrayEquals(ftyp("heic", 0, "mif1"), result.copyOf(ftyp("heic").size))
+        for (brand in listOf("mif1", "miaf", "MiHB", "MiHE", "MiPr", "tmap", "avif", "MA1B")) {
+            assertArrayEquals(ftyp("heic", 0, brand), clean(join(ftyp("heic", 0, brand), rest)).copyOf(ftyp("heic").size))
+        }
+    }
+
     @Test fun bytesThatNoItemNamesAreZero() {
         // The second item is not in the list of items any more, but its data is.
         val file = heif(change = { places -> places.filter { it.id !in setOf(2, 4, 5) } })

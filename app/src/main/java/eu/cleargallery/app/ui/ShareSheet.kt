@@ -41,6 +41,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -165,12 +167,12 @@ private fun SizeRow(selected: ShareSize, onSelect: (ShareSize) -> Unit) {
                 onClick = { onSelect(size) },
                 shape = SegmentedButtonDefaults.itemShape(index, ShareSize.entries.size),
                 colors = segmentColors(),
-                // In large letters on a narrow phone the words need all the room. The color shows what is
-                // chosen, and TalkBack says it.
+                // In large letters on a narrow phone the words need all the room. The color and the heavier
+                // letters show what is chosen, and TalkBack says it.
                 icon = {},
                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(stringResource(size.label)) }
+            ) { Text(stringResource(size.label), fontWeight = if (size == selected) FontWeight.Bold else null) }
         }
     }
 }
@@ -195,17 +197,18 @@ fun ShareQuestion(model: GalleryViewModel) {
                 Text(stringResource(R.string.not_clean_text))
             }
         },
-        // All in one row that wraps, so that they stand below each other in large letters.
+        // All in one row that wraps, so that they stand below each other in large letters. A text of two
+        // lines keeps to the side of the others.
         confirmButton = {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(onClick = model.shares::dismissQuestion) { Text(stringResource(R.string.cancel)) }
+                TextButton(onClick = model.shares::dismissQuestion) { Text(stringResource(R.string.cancel), textAlign = TextAlign.End) }
                 if (question.othersReady) {
                     TextButton(onClick = { model.shares.answer(withThem = false) }) {
-                        Text(stringResource(R.string.share_without_them))
+                        Text(stringResource(R.string.share_without_them), textAlign = TextAlign.End)
                     }
                 }
                 TextButton(onClick = { model.shares.answer(withThem = true) }) {
-                    Text(stringResource(R.string.share_unchanged))
+                    Text(stringResource(R.string.share_unchanged), textAlign = TextAlign.End)
                 }
             }
         },
@@ -219,16 +222,18 @@ fun ShareHandover(model: GalleryViewModel) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(model, activity, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            handOut(model.shares) { if (!activity.openChooser(it)) model.sharingFailed(it.size) }
+            handOut(model.shares) { if (!activity.openChooser(it)) model.shares.notHandedOver(it) }
         }
     }
 }
 
 /**
  * Gives each list that is ready to [send], once. What was taken is gone from [shares], so nothing may
- * suspend between the two: a cancel there would lose the list.
+ * suspend between the two: a cancel there would lose the list. Runs anew each time the app comes to
+ * the front.
  */
 internal suspend fun handOut(shares: ShareHolder, send: (List<Shared>) -> Unit) {
+    shares.inFront()
     shares.ready.collect {
         // Until nothing is left: a list that came while the one before was looked at is not reported
         // again if the two are equal.

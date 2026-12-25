@@ -35,6 +35,8 @@ class SharingTest {
     @Test fun anExtensionOfTheFormatStays() {
         assertEquals("IMG_1.JPEG", sharedName("IMG_1.JPEG", Format.JPEG))
         assertEquals("a.heif", sharedName("a.heif", Format.HEIF))
+        // An AVIF may call itself mif1 first, as a HEIC may.
+        assertEquals("a.avif", sharedName("a.avif", Format.HEIF))
         for (name in listOf("clip.MOV", "clip.m4v", "clip.3gp", "clip.3g2", "clip.mp4")) {
             assertEquals(name, sharedName(name, Format.MP4))
         }

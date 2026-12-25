@@ -500,9 +500,6 @@ class GalleryViewModel(application: Application, private val saved: SavedStateHa
         asIs = { Shared(it, it.uri().toString()) },
     )
 
-    /** Says that [count] items were ready but could not be handed over. */
-    fun sharingFailed(count: Int) = messenger.tell(ShareMessage(failed = count))
-
     /** The album sheet, see [AlbumChooser]. */
     val albums: AlbumChooser = AlbumChooser(
         scope = viewModelScope,

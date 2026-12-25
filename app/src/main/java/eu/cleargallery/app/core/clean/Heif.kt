@@ -28,6 +28,7 @@ internal fun cleanHeif(file: RandomAccessFile, checkActive: () -> Unit) {
     val top = boxes.topLevel("meta", cutSecond = true)
     val meta = top.single("meta")
     boxes.blankOthers(top, topLevel)
+    boxes.cleanBrands(top.first(), "mif1")
     val children = boxes.children(meta.payload + 4, meta.end)
     boxes.blankOthers(children, inMeta)
     for (box in children) {

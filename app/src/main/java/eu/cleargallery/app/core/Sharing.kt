@@ -39,7 +39,8 @@ private const val NAME_BYTES = 255
 private val Format.extensions: List<String>
     get() = when (this) {
         Format.JPEG -> listOf("jpg", "jpeg")
-        Format.HEIF -> listOf("heic", "heif")
+        // An AVIF can have the general brand mif1 first and is then taken for HEIF.
+        Format.HEIF -> listOf("heic", "heif", "avif")
         Format.MP4 -> listOf("mp4", "mov", "m4v", "3gp", "3g2")
         else -> listOf(extension)
     }

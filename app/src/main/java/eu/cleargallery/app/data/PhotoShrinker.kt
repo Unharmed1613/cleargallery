@@ -63,8 +63,9 @@ internal class NotDecodable : IOException()
 
 /**
  * Writes a small copy of [item] to [directory]. Null if it is to keep its size (small already, or
- * animated). Throws [NotDecodable] if Android does not know the format or the picture is broken. The copy says nothing about the photo, unless [keepMetadata] takes over when, where and
- * with what it was taken. Blocks, so not for the main thread.
+ * animated). Throws [NotDecodable] if Android does not know the format or the picture is broken. The
+ * copy says nothing about the photo, unless [keepMetadata] takes over when, where and with what it was
+ * taken. Blocks, so not for the main thread.
  */
 internal suspend fun shrink(context: Context, item: MediaItem, directory: File, keepMetadata: Boolean): File? {
     val source = ImageDecoder.createSource(context.contentResolver, item.uri())

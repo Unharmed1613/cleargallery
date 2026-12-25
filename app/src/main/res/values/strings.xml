@@ -149,7 +149,7 @@
         <item quantity="other">Share %d items</item>
     </plurals>
     <string name="share_clean">Without place and camera data</string>
-    <string name="share_clean_note">Also removes the date and other notes in the file. Your original stays as it is.</string>
+    <string name="share_clean_note">Also removes the date and other notes in the file. The file name stays, and only the still picture of a motion photo is shared. Your original stays as it is.</string>
     <string name="share_size">Size of the photos</string>
     <string name="share_original">Original</string>
     <string name="share_small">Smaller</string>

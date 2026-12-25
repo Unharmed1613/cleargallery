@@ -19,6 +19,7 @@ internal fun cleanMp4(file: RandomAccessFile, checkActive: () -> Unit) {
     val movie = top.single("moov")
     val media = MediaData(top.filter { it.type == "mdat" })
     boxes.blankOthers(top, topLevel)
+    boxes.cleanBrands(top.first(), "isom")
     cleanMovie(boxes, movie, media, setOf("vide", "soun"), setOf("tkhd", "edts", "mdia"))
     media.clear(boxes)
 }

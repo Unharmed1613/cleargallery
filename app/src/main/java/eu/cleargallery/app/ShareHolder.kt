@@ -46,7 +46,8 @@ data class ShareProgress(val done: Int, val total: Int, val startedAt: Long)
  * of [scope], the main thread.
  *
  * One run prepares at a time. What is ready is handed over through [take], which looks at the library
- * version once more if items go out as they are.
+ * version once more if items go out as they are. That some items failed is said once the user is back
+ * from the other app, see [inFront], or at once if nothing goes out.
  * With cleaning switched on, an item gets into [ready] as it is only through [answer] with `withThem`:
  * everything else there is a cleaned copy. [version] is MediaStore's version at this moment, [prepare]
  * makes the copies, see [eu.cleargallery.app.data.ShareWriter.prepare], and [asIs] gives what goes out
@@ -86,6 +87,12 @@ class ShareHolder(
 
     /** The library version the items of what is [ready] were read under. */
     private var readyVersion: String? = null
+
+    /** How many items failed on the way to what is [ready]. */
+    private var readyFailed = 0
+
+    /** How many items failed on the way to what was taken, until that is said, see [inFront]. */
+    private var takenFailed = 0
 
     // A cancelled run may still be at work, and only one is at a time.
     private val preparing = Mutex()
@@ -129,17 +136,23 @@ class ShareHolder(
      */
     fun answer(withThem: Boolean) {
         val open = held ?: return
-        dismissQuestion()
+        closeQuestion()
         // The copies are files of the app, whatever has become of the library.
-        if (!withThem) return handOver(open.prepared.ready, open.choice.version)
+        if (!withThem) return handOver(open.prepared.ready, open.choice.version, open.prepared.failed)
         running = scope.launch {
             if (!holds(open.choice.version)) return@launch messenger.tell(ShareMessage(failed = 0, stale = true))
-            handOver(withUnchanged(open), open.choice.version)
+            handOver(withUnchanged(open), open.choice.version, open.prepared.failed)
         }
     }
 
     /** Sends nothing. The copies are removed with the old runs. */
     fun dismissQuestion() {
+        val open = held ?: return
+        closeQuestion()
+        tellFailed(open.prepared.failed)
+    }
+
+    private fun closeQuestion() {
         held = null
         _question.value = null
     }
@@ -163,9 +176,32 @@ class ShareHolder(
         if (_ready.value !== out) return null
         // Nothing may suspend from here on, or what is taken could get lost.
         _ready.value = null
-        if (!stale) return out
+        if (!stale) {
+            takenFailed += readyFailed
+            return out
+        }
         messenger.tell(ShareMessage(failed = 0, stale = true))
         return null
+    }
+
+    /**
+     * To be called each time the app comes to the front, before [take]. Says what failed on the way to
+     * what was taken before: said at once, it would run out unseen behind the other app.
+     */
+    fun inFront() {
+        val failed = takenFailed
+        takenFailed = 0
+        tellFailed(failed)
+    }
+
+    /** Says that [out] was taken but no other app could be opened for it. */
+    fun notHandedOver(out: List<Shared>) {
+        takenFailed += out.size
+        inFront()
+    }
+
+    private fun tellFailed(failed: Int) {
+        if (failed > 0) messenger.tell(ShareMessage(failed))
     }
 
     private suspend fun holds(then: String?) = then != null && version() == then
@@ -182,8 +218,7 @@ class ShareHolder(
         if (prepared.noSpace || prepared.stale) {
             return messenger.tell(ShareMessage(failed = 0, prepared.noSpace, prepared.stale))
         }
-        if (prepared.failed > 0) messenger.tell(ShareMessage(prepared.failed))
-        if (prepared.notClean.isEmpty()) return handOver(prepared.ready, chosen.version)
+        if (prepared.notClean.isEmpty()) return handOver(prepared.ready, chosen.version, prepared.failed)
         held = Held(chosen, prepared)
         _question.value = NotCleanQuestion(prepared.notClean.size, othersReady = prepared.ready.isNotEmpty())
     }
@@ -197,9 +232,10 @@ class ShareHolder(
         }
     }
 
-    private fun handOver(out: List<Shared>, version: String?) {
-        if (out.isEmpty()) return
+    private fun handOver(out: List<Shared>, version: String?, failed: Int = 0) {
+        if (out.isEmpty()) return tellFailed(failed)
         readyVersion = version
+        readyFailed = failed
         _ready.value = out
     }
 }

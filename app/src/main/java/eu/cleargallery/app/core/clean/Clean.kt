@@ -44,8 +44,9 @@ class NotCleanable(reason: String) : IOException(reason) // the reason never nam
  * device. In videos, HEIC and AVIF, what the encoder wrote into the coded pictures and sound stays:
  * some cameras put the time or the place there, and some encoders their settings. The language, the
  * lengths and the setup of the decoders stay as well (with `wave` of QuickTime and all of `apac`, the
- * spatial sound of the iPhone), and so does the lens data of pictures and videos in 3D. If it fails,
- * [target] does not exist afterwards.
+ * spatial sound of the iPhone), and so does the lens data of pictures and videos in 3D. HEIC keeps
+ * the small preview inside it and its auxiliary images, such as a depth map, whose type can tell that
+ * an Apple device was used. If it fails, [target] does not exist afterwards.
  */
 fun clean(source: InputStream, target: File, checkActive: () -> Unit = {}) {
     var done = false

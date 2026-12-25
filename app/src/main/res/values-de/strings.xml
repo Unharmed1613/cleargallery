@@ -147,7 +147,7 @@
         <item quantity="other">%d Elemente teilen</item>
     </plurals>
     <string name="share_clean">Ohne Standort und Kameradaten</string>
-    <string name="share_clean_note">Entfernt auch Datum und andere Angaben in der Datei. Dein Original bleibt, wie es ist.</string>
+    <string name="share_clean_note">Entfernt auch Datum und andere Angaben in der Datei. Der Dateiname bleibt, und von bewegten Fotos geht nur das Standbild hinaus. Dein Original bleibt, wie es ist.</string>
     <string name="share_size">Größe der Fotos</string>
     <string name="share_original">Original</string>
     <string name="share_small">Verkleinert</string>

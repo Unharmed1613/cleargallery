@@ -115,7 +115,9 @@ fun largeBox(type: String, vararg parts: ByteArray) = join(*parts).let { join(be
 
 fun fullBox(type: String, version: Int, vararg parts: ByteArray) = box(type, bytes(version, 0, 0, 0), *parts)
 
-fun ftyp(brand: String) = box("ftyp", ascii(brand), be32(0), ascii(brand))
+fun ftyp(brand: String) = ftyp(brand, 0, brand)
+fun ftyp(brand: String, minor: Int, vararg compatible: String) =
+    box("ftyp", ascii(brand), be32(minor), *compatible.map(::ascii).toTypedArray())
 
 /** A handler with a name, in `mdia` and `meta`. */
 fun hdlr(type: String, name: String) = fullBox("hdlr", 0, be32(0), ascii(type), ByteArray(12), ascii(name), bytes(0))

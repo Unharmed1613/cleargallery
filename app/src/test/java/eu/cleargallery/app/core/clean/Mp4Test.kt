@@ -85,6 +85,44 @@ class Mp4Test {
         assertArrayEquals(result, clean(result))
     }
 
+    /** The `ftyp` that is left of [start] in front of a movie. */
+    private fun kindOf(start: ByteArray): ByteArray {
+        val at = start.size + 8
+        val file = join(start, box("mdat", VIDEO.copyOf(10)), box("moov", mvhd(), video(at)))
+        val result = clean(file)
+        assertEquals(file.size, result.size)
+        assertArrayEquals(VIDEO.copyOf(10), result.copyOfRange(at, at + 10))
+        return result.copyOf(start.size)
+    }
+
+    @Test fun theBrandOfAMakerBecomesANeutralOne() {
+        assertArrayEquals(ftyp("mp42", 0, "isom", "mp42"), kindOf(ftyp("mp42", 1, "CAEP", "mp42")))
+        assertArrayEquals(ftyp("qt  ", 0, "qt  ", "isom"), kindOf(ftyp("qt  ", 0x20110700, "qt  ", "niko")))
+        assertArrayEquals(ftyp("isom", 0, "isom", "mp42", "iso2"), kindOf(ftyp("XAVC", 0x01000FFF, "XAVC", "mp42", "iso2")))
+        assertArrayEquals(ftyp("isom", 0, "isom"), kindOf(ftyp("pana", 7, "caqv")))
+        assertArrayEquals(ftyp("isom", 0), kindOf(ftyp("pana", 7)))
+        // Only looks like a registered one.
+        assertArrayEquals(ftyp("isom", 0, "isom", "isom"), kindOf(ftyp("3gpX", 0, "3gXX", "ISOM")))
+    }
+
+    @Test fun aQuickTimeFileOfAMakerStaysOne() {
+        assertArrayEquals(ftyp("qt  ", 0, "isom", "qt  "), kindOf(ftyp("niko", 1, "niko", "qt  ")))
+    }
+
+    @Test fun ordinaryBrandsStay() {
+        for (start in listOf(
+            ftyp("isom", 0, "isom", "iso2", "avc1", "mp41"), ftyp("mp42", 0, "isom", "mp42"), ftyp("iso6", 0, "av01", "hvc1", "dby1"),
+            ftyp("3gp4", 0, "isom", "3gp4", "3gp6", "3gr6", "3gs9", "3ge6", "3gg6"), ftyp("3g2a", 0, "3g2a"), ftyp("M4V ", 0, "M4V ", "M4A "),
+            // QuickTime fills the list with zeros.
+            ftyp("qt  ", 0, "qt  ", "\u0000\u0000\u0000\u0000"),
+        )) assertArrayEquals(start, kindOf(start))
+    }
+
+    @Test fun aKindOfAnotherLengthIsRefused() {
+        val movie = join(box("mdat", VIDEO), box("moov", mvhd(), video()))
+        for (kind in listOf("", "isom", "isom\u0000\u0000\u0000\u0000GPS")) refused(join(box("ftyp", ascii(kind)), movie))
+    }
+
     @Test fun onlyTheNamedFieldsOfACleanFileChange() {
         for (version in 0..1) {
             val track = trak("vide", stsd(videoEntry()), stsc(1 to 2), stsz(10, 10), stco(at), version = version)
